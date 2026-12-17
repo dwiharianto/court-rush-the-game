@@ -129,6 +129,7 @@ const LIMITS = {
   speed: [4.2, 6.8], errorSize: [0.3, 1.8], errorRate: [0.012, 0.16], reaction: [0.07, 0.5], recover: [0.4, 0.85],
   reach: [1.25, 1.6], pressure: [0.45, 1.3], pressureMiss: [0.03, 0.22], awayChance: [0.4, 0.95], shotSpeed: [18, 34],
   serveSpeed: [27, 50], serveError: [0.035, 0.13], netRush: [0.08, 0.45], diveChance: [0.05, 0.4], fitness: [0.75, 1.35],
+  tactics: [0.1, 0.95], nerves: [0.7, 1.7], dropChance: [0.01, 0.14],
 };
 export function levelForRating(rating) {
   const r = clamp(rating, 10, 100);

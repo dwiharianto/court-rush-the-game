@@ -14,6 +14,7 @@ export function createBall() {
   return {
     x: 0, y: 1, z: 0, vx: 0, vy: 0, vz: 0,
     spin: 'flat', // 'flat' | 'slice' (slice also bounces low)
+    windX: 0, windZ: 0, // m/s of wind over the court (outdoor venues)
     lift: 0, // spin as a lift coefficient: + topspin (dips, kicks up), - backspin (floats, skids)
     bounces: 0, // since the last hit
     lastHitter: -1, // side index of the last player to hit it
@@ -32,6 +33,7 @@ export function copyBall(out, b) {
   out.spin = b.spin; out.lift = b.lift; out.bounces = b.bounces;
   out.lastHitter = b.lastHitter; out.hitId = b.hitId; out.court = b.court;
   out.inPlay = b.inPlay; out.visible = b.visible; out.walls = b.walls;
+  out.windX = b.windX || 0; out.windZ = b.windZ || 0;
   return out;
 }
 
@@ -41,17 +43,19 @@ export function copyBall(out, b) {
 // Air: gravity, drag (slows the ball, more at speed) and the Magnus force from
 // spin (topspin pulls the ball down so it dips, backspin holds it up so it floats).
 function accelerate(b, h) {
-  const sp = Math.hypot(b.vx, b.vy, b.vz);
+  // drag and spin act on the ball's speed through the air, so wind carries it along
+  const vx = b.vx - (b.windX || 0), vz = b.vz - (b.windZ || 0);
+  const sp = Math.hypot(vx, b.vy, vz);
   const kd = BALL.drag * sp;
-  let ax = -kd * b.vx, ay = -BALL.gravity - kd * b.vy, az = -kd * b.vz;
+  let ax = -kd * vx, ay = -BALL.gravity - kd * b.vy, az = -kd * vz;
   if (b.lift) {
-    const hl = Math.hypot(b.vx, b.vz);
+    const hl = Math.hypot(vx, vz);
     if (hl > 1e-6) {
       // spin axis: horizontal, across the flight; force = axis x velocity
-      const sx = b.vz / hl, sz = -b.vx / hl;
+      const sx = vz / hl, sz = -vx / hl;
       const k = BALL.magnus * b.lift * sp;
       ax += k * (-sz * b.vy);
-      ay += k * (sz * b.vx - sx * b.vz);
+      ay += k * (sz * vx - sx * vz);
       az += k * (sx * b.vy);
     }
   }
@@ -150,7 +154,7 @@ export function stepBall(b, dt, events) {
 // crosses the net and where it first comes down.
 const fly = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, lift: 0 };
 function flight(from, v, lift, maxT = 4) {
-  Object.assign(fly, from, { vx: v.vx, vy: v.vy, vz: v.vz, lift });
+  Object.assign(fly, from, { vx: v.vx, vy: v.vy, vz: v.vz, lift, windX: 0, windZ: 0 }); // shots are aimed for still air
   const h = BALL.maxSubstep, r = BALL.radius;
   let cross = null;
   for (let t = 0; t < maxT; t += h) {

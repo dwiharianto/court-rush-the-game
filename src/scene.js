@@ -894,6 +894,7 @@ export function createWorld() {
     setFxHold(on) { fxHold = on; ballKids.setHidden(on); },
     setSpeed: boards.setSpeed, setClock: boards.setClock,
     setTourName(name) { boards.setTourName(name); club.setTourName(name); },
+    setWind(w) { club.setWind(w); },
     // 'stadium' or 'club': the show court in its arena, or a country club court outdoors
     setVenue(name) {
       venue = name === 'club' ? 'club' : 'stadium';

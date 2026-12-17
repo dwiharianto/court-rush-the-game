@@ -1,6 +1,6 @@
 // Game core (state machine and fixed-step update) plus the browser boot.
 // createGame() has no rendering or DOM in it, so tests can run it headless.
-import { WALLS, AI, AUDIO, BALL, CALLS, CONTACT, COURT, DEFAULT_SURFACE, DIVE, FOOTWORK, POWER, STAMINA, NAMES, SPIN, SURFACES, PLAYER, RALLY, SERVE, SERVE_ANIM, SHOT, SMASH, SWING, VOLLEY } from './config.js';
+import { WALLS, AI, AUDIO, BALL, CALLS, CONTACT, COURT, DEFAULT_SURFACE, DIVE, FOOTWORK, POWER, WIND, STAMINA, NAMES, SPIN, SURFACES, PLAYER, RALLY, SERVE, SERVE_ANIM, SHOT, SMASH, SWING, VOLLEY } from './config.js';
 import { createBall, stepBall, planShot, predictAtPlane, lowerOverNet, copyBall } from './ball.js';
 import { createMatch, awardPoint, fault, serveFromRight, inSingles, inServiceBox, lineMargin, serviceMargin, tiredness } from './rules.js';
 import { createAI } from './ai.js';
@@ -44,6 +44,18 @@ export function createGame(options = {}) {
   const ball = createBall();
   ball.court = court;
   ball.walls = WALLS[options.venue] || WALLS.stadium;
+  // wind: outdoor venues only; one direction for the match, the strength drifting point to point
+  const windSet = WIND[options.venue];
+  const windBase = windSet ? windSet.min + rng() * (windSet.max - windSet.min) : 0;
+  const windDir = rng() * Math.PI * 2;
+  const wind = { x: 0, z: 0, speed: 0 };
+  function setWind() {
+    if (!windSet) return;
+    const sp = windBase * (1 + WIND.drift * (rng() * 2 - 1));
+    wind.speed = sp; wind.x = Math.sin(windDir) * sp; wind.z = Math.cos(windDir) * sp;
+    ball.windX = wind.x; ball.windZ = wind.z;
+  }
+  setWind();
   const events = []; // drained by the view or the test
   const ballEvents = [];
   const plane = {};
@@ -61,6 +73,7 @@ export function createGame(options = {}) {
     players, ball, events,
     get match() { return match; },
     rallyHits: 0,
+    wind,
     difficulty: levelName,
     level,
     tossApexTime: TOSS_APEX_T,
@@ -201,6 +214,7 @@ export function createGame(options = {}) {
 
   function setupServe() {
     const server = players[match.server], receiver = players[1 - match.server];
+    if (match.serveNumber === 1) setWind();
     const sx = serverSideX();
     server.x = sx * SERVE.standX;
     server.z = server.sign * (COURT.halfLength + SERVE.standBehind);
@@ -278,7 +292,7 @@ export function createGame(options = {}) {
     const perfect = Math.abs(e) <= SERVE.perfect;
     const over = Math.max(0, Math.abs(e) - SERVE.perfect) * (second ? SERVE.secondForgive : 1);
     const boxX = -serverSideX(); // the diagonal box
-    const aim = human ? input.x : (rng() * 2 - 1) * 0.8;
+    const aim = human ? input.x : ai.serveAim(second, boxX, players[0].x);
     const tx = boxX * COURT.singlesHalf / 2 + aim * SERVE.aimX + gauss() * SERVE.scatter * over;
     // too early sends it long, too late drags it down into the net
     const depth = (second ? SERVE.secondDepth : SERVE.depth) + (e < 0 ? over * SERVE.longRate : -over * SERVE.shortRate);
@@ -982,6 +996,8 @@ async function boot() {
   const showScore = () => {
     const m = game.match;
     hud.setScore({ games: m.games, points: pointLabels(m), server: m.server });
+    hud.setWind(game.wind);
+    world.setWind(game.wind);
   };
   showScore();
 

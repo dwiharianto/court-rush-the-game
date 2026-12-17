@@ -427,6 +427,16 @@ export function createHud(doc = document) {
       clearTimeout(messageTimer);
       message.classList.remove('show');
     },
+    // wind over the court, as seen from behind the player: an arrow the way it blows, and its speed
+    setWind(w) {
+      const el = doc.getElementById('sb-wind');
+      if (!el) return;
+      if (!w || w.speed < 0.3) { el.classList.add('hidden'); return; }
+      el.classList.remove('hidden');
+      const deg = Math.atan2(w.x, -w.z) * 180 / Math.PI;
+      el.querySelector('.sb-wind-arrow').style.transform = `rotate(${deg.toFixed(0)}deg)`;
+      el.querySelector('.sb-wind-kmh').textContent = `WIND ${Math.round(w.speed * 3.6)} KM/H`;
+    },
     // a short call in the timing spot, such as NET CORD
     showCall(text) {
       timing.textContent = text;

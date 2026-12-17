@@ -268,6 +268,15 @@ export const CONTACT = {
   reachY: 2.7,
 };
 
+// Wind at outdoor venues: a breeze from one direction for the match, its strength
+// shifting a little from point to point (steady within a point, so the landing
+// marker stays exact). Shots are aimed for still air, so the wind pushes them:
+// into it a ball lands shorter, with it longer, across it drifts sideways.
+export const WIND = {
+  club: { min: 1.5, max: 4.5 }, // m/s (about 5 to 16 km/h)
+  drift: 0.35, // fraction of the match's wind it can rise or fall by between points
+};
+
 // Footwork: where the ball is met decides the shot as much as timing does. A ball
 // at arm's length beside the body, around waist height, hit from set feet, is a
 // clean strike; one right into the body (jammed), at full stretch, at the shoe
@@ -405,12 +414,28 @@ export const AI = {
   //   awayChance   how often it aims away from the player
   //   shotSpeed    drive speed, m/s; serveSpeed and serveError (timing spread, seconds)
   //   netRush      chance of following a short-ball attack to the net
+  //   tactics      how often it plays the smart shot (see AI.tactics) instead of a plain rally ball
+  //   nerves       error-rate multiplier on game points (below 1: it raises its level)
+  //   dropChance   drop shot against a player camped far behind the baseline
   // diveChance: how often the CPU dives for a ball just out of reach
   // fitness: how fast it tires (stamina use multiplier; the player is 1)
   levels: {
-    easy: { fitness: 1.2, diveChance: 0.12, speed: 5.0, errorSize: 1.2, errorRate: 0.09, reaction: 0.33, recover: 0.5, reach: 1.35, pressure: 1.0, pressureMiss: 0.14, awayChance: 0.55, shotSpeed: 23, serveSpeed: 33, serveError: 0.1, netRush: 0.15 },
-    normal: { fitness: 1.0, diveChance: 0.2, speed: 5.6, errorSize: 0.8, errorRate: 0.04, reaction: 0.21, recover: 0.6, reach: 1.4, pressure: 0.8, pressureMiss: 0.07, awayChance: 0.75, shotSpeed: 27, serveSpeed: 39, serveError: 0.075, netRush: 0.25 },
-    hard: { fitness: 0.85, diveChance: 0.3, speed: 6.2, errorSize: 0.5, errorRate: 0.022, reaction: 0.11, recover: 0.75, reach: 1.5, pressure: 0.6, pressureMiss: 0.045, awayChance: 0.88, shotSpeed: 31, serveSpeed: 45, serveError: 0.05, netRush: 0.35 },
+    easy: { tactics: 0.2, nerves: 1.5, dropChance: 0.03, fitness: 1.2, diveChance: 0.12, speed: 5.0, errorSize: 1.2, errorRate: 0.09, reaction: 0.33, recover: 0.5, reach: 1.35, pressure: 1.0, pressureMiss: 0.14, awayChance: 0.55, shotSpeed: 23, serveSpeed: 33, serveError: 0.1, netRush: 0.15 },
+    normal: { tactics: 0.6, nerves: 1.15, dropChance: 0.06, fitness: 1.0, diveChance: 0.2, speed: 5.6, errorSize: 0.8, errorRate: 0.04, reaction: 0.21, recover: 0.6, reach: 1.4, pressure: 0.8, pressureMiss: 0.07, awayChance: 0.75, shotSpeed: 27, serveSpeed: 39, serveError: 0.075, netRush: 0.25 },
+    hard: { tactics: 0.85, nerves: 0.85, dropChance: 0.1, fitness: 0.85, diveChance: 0.3, speed: 6.2, errorSize: 0.5, errorRate: 0.022, reaction: 0.11, recover: 0.75, reach: 1.5, pressure: 0.6, pressureMiss: 0.045, awayChance: 0.88, shotSpeed: 31, serveSpeed: 45, serveError: 0.05, netRush: 0.35 },
+  },
+  // Shot selection (ai.js chooseShot): risk scales the error spread and miss chance of each choice.
+  tactics: {
+    defendFrom: 0.75, defendSpread: 0.8, defendInside: 0.4, defendSpeed: 0.82, defendSlice: 0.35, defendRisk: 0.75,
+    attackSpeed: 1.1, attackRisk: 1.25, // short balls, open court, wrong-footing
+    crossRisk: 0.85, // deep crosscourt, over the low middle of the net
+    plusOneSpeed: 1.06,
+    dropFromZ: 14.6, dropX: 2.2, dropDepth: 3.2, dropSpeed: 15, dropRisk: 1.6,
+    wideX: 2.6, // the player pulled this far off centre leaves the open court
+    wrongFootSpeed: 3.2, wrongFoot: 0.3,
+    weakChance: 0.55, weakGap: 0.05, backhandPrior: 0.06, learnRate: 0.2,
+    bigPointMargin: 0.85, bigPointInside: 0.4,
+    firstAim: 0.95, serveWide: 0.45, serveT: 0.4, secondAim: 0.5,
   },
   stretchRun: 6, // metres of running that count as fully stretched
   stretchPaceMin: 19, // incoming ball speed where pace starts to add pressure, m/s

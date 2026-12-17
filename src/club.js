@@ -431,14 +431,23 @@ export function buildClub(parent, { speedBoard, clockBoard } = {}) {
     group.add(flag);
     flags.push({ flag, base: Float32Array.from(geo.attributes.position.array), phase: i * 1.7 });
   });
+  // the match's wind: flags fly downwind, flapping harder and drooping less as it picks up
+  let windYaw = null, windStrength = 0.4, flagT = 0, lastT = 0;
   clock.push((t) => {
+    const dt = Math.min(0.1, Math.max(0, t - lastT)); lastT = t;
+    flagT += dt * (0.7 + windStrength);
     for (const f of flags) {
+      if (windYaw !== null) {
+        let d = windYaw - f.flag.rotation.y; d = Math.atan2(Math.sin(d), Math.cos(d));
+        f.flag.rotation.y += d * Math.min(1, dt * 1.5) + Math.sin(t * 0.7 + f.phase) * 0.002;
+      }
+      const amp = 0.08 + 0.12 * windStrength, droop = 0.2 * (1 - windStrength);
       const p = f.flag.geometry.attributes.position;
       for (let i = 0; i < p.count; i++) {
         const x = f.base[3 * i], y = f.base[3 * i + 1];
         const k = x / 1.8;
-        p.setZ(i, Math.sin(x * 3.2 - t * 6 + f.phase) * 0.16 * k + Math.sin(y * 2 - t * 3.7) * 0.04 * k);
-        p.setY(i, y - k * k * 0.12);
+        p.setZ(i, Math.sin(x * 3.2 - flagT * 6 + f.phase) * amp * k + Math.sin(y * 2 - flagT * 3.7) * 0.04 * k);
+        p.setY(i, y - k * k * droop);
       }
       p.needsUpdate = true;
       f.flag.geometry.computeVertexNormals();
@@ -589,7 +598,14 @@ export function buildClub(parent, { speedBoard, clockBoard } = {}) {
   const crowd = buildCrowd(group, seats, rnd, { idle: true });
 
   let t = 0;
+  function setWind(w) {
+    if (!w || w.speed < 0.3) { windYaw = null; windStrength = 0.4; return; }
+    windYaw = Math.atan2(-w.z, w.x); // the flag's free end points downwind
+    windStrength = Math.min(1, w.speed / 4.5);
+  }
+
   return {
+    setWind,
     group,
     crowd,
     fence: { x: X, back: ZB, front: ZF },

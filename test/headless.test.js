@@ -249,6 +249,26 @@ test('footwork: a player set as the opponent swings pushes off quicker than one 
   assert.ok(pushOff(true) > pushOff(false) + 0.05, 'the split step buys a quicker first step');
 });
 
+test('wind: a ball into the wind lands shorter, with it longer, across it drifts; only outdoors', () => {
+  const land = (windX, windZ) => {
+    const b = createBall();
+    Object.assign(b, { x: 0, y: 1, z: 12, lift: 0.17, windX, windZ });
+    Object.assign(b, planShot(b, 0, -9, { speed: 27, lift: 0.17 }));
+    const ev = [];
+    for (let i = 0; i < 600; i++) { ev.length = 0; stepBall(b, BALL.fixedDt, ev); const e = ev.find((x) => x.type === 'bounce'); if (e) return e; }
+    return null;
+  };
+  const calm = land(0, 0), into = land(0, 4), behind = land(0, -4), cross = land(4, 0);
+  assert.ok(Math.abs(calm.z + 9) < 0.05, 'still air: on target');
+  assert.ok(into.z > calm.z + 0.3, `into the wind lands shorter (${into.z.toFixed(2)} vs ${calm.z.toFixed(2)})`);
+  assert.ok(behind.z < calm.z - 0.3, 'with the wind lands longer');
+  assert.ok(cross.x > 0.2, 'a crosswind pushes it sideways');
+  assert.equal(createGame({ rng: seededRng(1) }).wind.speed, 0, 'no wind in the stadium');
+  const club = createGame({ rng: seededRng(1), venue: 'club' });
+  club.start();
+  assert.ok(club.wind.speed > 0.5 && club.ball.windX === club.wind.x, 'a breeze at the club, carried by the ball');
+});
+
 // ---------------------------------------------------------------- sliding
 function runThenRelease(heldAfter, runSeconds = 1.5) {
   const g = createGame({ rng: seededRng(4), firstServer: 1 });
@@ -692,9 +712,9 @@ test('the landing marker predicts exactly where the CPU\'s shots bounce', async 
     return null;
   };
   let pending = null, hit = -1, checked = 0, worst = 0;
-  for (const surface of ['clay', 'grass']) {
+  for (const [surface, venue] of [['clay'], ['grass'], ['hard', 'club']]) { // the club has wind
     playPoints(createGame, {
-      difficulty: 'normal', profile: 'solid', seed: 5, points: 40, surface,
+      difficulty: 'normal', profile: 'solid', seed: 5, points: 40, surface, venue,
       onStep: (g) => {
         const b = g.ball;
         if (b.inPlay && b.lastHitter === 1 && b.bounces === 0 && b.hitId !== hit) { hit = b.hitId; pending = { id: b.hitId, at: predict(b) }; }
