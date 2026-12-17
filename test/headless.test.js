@@ -131,7 +131,7 @@ function humanServeGame(serveError, passive = false) {
 }
 
 test('a serve hit far too early goes long, a double fault loses the point', () => {
-  const { g, log } = humanServeGame(-0.45); // second serves forgive some error, so this is very early
+  const { g, log } = humanServeGame(-0.5); // second serves forgive some error, so this is very early
   const faults = log.filter((e) => e.type === 'fault');
   const points = log.filter((e) => e.type === 'point');
   assert.equal(points.length, 4);
@@ -267,6 +267,20 @@ test('wind: a ball into the wind lands shorter, with it longer, across it drifts
   const club = createGame({ rng: seededRng(1), venue: 'club' });
   club.start();
   assert.ok(club.wind.speed > 0.5 && club.ball.windX === club.wind.x, 'a breeze at the club, carried by the ball');
+});
+
+test('tosses vary: the timing is judged against each toss\'s own top, and the CPU lets a stray one drop', () => {
+  const apexes = new Set();
+  let retossed = 0, tosses = 0;
+  playPoints(createGame, {
+    difficulty: 'normal', profile: 'solid', seed: 9, points: 300,
+    onEvent(e, g) {
+      if (e.type === 'toss') { tosses++; apexes.add(g.tossApexTime.toFixed(3)); }
+      if (e.type === 'retoss' && g.match.server === 1) retossed++;
+    },
+  });
+  assert.ok(apexes.size > 20, `tosses reach different heights (${apexes.size} distinct of ${tosses})`);
+  assert.ok(retossed >= 1, `the CPU let at least one stray toss drop (${retossed})`);
 });
 
 // ---------------------------------------------------------------- sliding

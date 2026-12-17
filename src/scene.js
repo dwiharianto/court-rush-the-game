@@ -892,6 +892,29 @@ export function createWorld() {
   ballKids.setVenue(WALLS.stadium, KID_BOUNDS.stadium);
   let marks = SURFACES[DEFAULT_SURFACE].marks;
   const lights = buildLights(scene);
+  // Clouds at the club: now and then one drifts over the sun on a day or evening
+  // session, the light softening and dimming for a while, then the sun comes back.
+  let sunBase = lights.sun.intensity, hemiBase = lights.hemi.intensity;
+  const CLOUDS = { gap: [35, 90], pass: [8, 22], sun: [0.35, 0.6], hemi: 0.12 }; // seconds; sun dimmed by; sky dimmed by
+  const cloud = { wait: 20, t: -1, dur: 0, depth: 0 };
+  const span = ([a, b]) => a + Math.random() * (b - a);
+  function updateClouds(dt) {
+    let dim = 0;
+    if (venue === 'club' && theme.light !== 'night') {
+      if (cloud.t < 0) {
+        cloud.wait -= dt;
+        if (cloud.wait <= 0) { cloud.t = 0; cloud.dur = span(CLOUDS.pass); cloud.depth = span(CLOUDS.sun); }
+      } else {
+        cloud.t += dt;
+        const u = cloud.t / cloud.dur;
+        // in over a few seconds, out the same way
+        dim = cloud.depth * Math.min(1, u * cloud.dur / 3, (1 - u) * cloud.dur / 3);
+        if (u >= 1) { cloud.t = -1; cloud.wait = span(CLOUDS.gap); dim = 0; }
+      }
+    }
+    lights.sun.intensity = sunBase * (1 - Math.max(0, dim));
+    lights.hemi.intensity = hemiBase * (1 - Math.max(0, dim) * CLOUDS.hemi / CLOUDS.sun[1]);
+  }
   let theme = DEFAULT_THEME;
   // Image-based lighting: small CC0 Poly Haven HDRIs (via @pmndrs/assets), loaded in the
   // background; until one arrives (or if it cannot load) the plain lights carry the scene.
@@ -934,6 +957,7 @@ export function createWorld() {
       scene.environmentIntensity = L.envI * (venue === 'club' ? 1 : 0.75); // less sky inside the stadium
       // the sky light now comes partly from the image: the plain fill steps back
       lights.hemi.intensity = L.hemi * 0.55;
+      hemiBase = lights.hemi.intensity;
     });
   }
 
@@ -1032,6 +1056,7 @@ export function createWorld() {
       lights.hemi.intensity = L.hemi;
       lights.sun.color.set(L.sun);
       lights.sun.intensity = L.sunI * 1.1; // a little stronger: clearer shadows to shape bodies and the court
+      sunBase = lights.sun.intensity;
       lights.sun.position.set(...L.pos);
       court.setHardColors(theme.hard, theme.hardFloor);
       boards.setColors(theme.wall, theme.stand, theme.accent);
@@ -1040,6 +1065,7 @@ export function createWorld() {
       club.crowd.setFill(theme.fill);
       if (venue !== 'club') scene.background = new THREE.Color(L.stadiumBg);
       if (scene.environment) lights.hemi.intensity = L.hemi * 0.55;
+      hemiBase = lights.hemi.intensity;
       applyEnv();
     },
     // the renderer, for building the image-based lighting
@@ -1090,6 +1116,7 @@ export function createWorld() {
     clearDeadBalls: () => ballKids.reset(),
     updateFx(dt) {
       slideFx.update(dt);
+      updateClouds(dt);
       for (const j of dressing.judges) {
         if (j.t < 0) continue;
         j.t += dt;

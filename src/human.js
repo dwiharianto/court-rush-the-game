@@ -914,6 +914,36 @@ function shapeStroke(p, s) {
   p.lHipZ += Math.max(0, reach) * 0.18; p.rHipZ += Math.max(0, reach) * 0.18;
 }
 
+// Slice: the arm plays a stretched-out version of the captured volley on that side
+// (a one-handed, high-to-low punch through the ball) over the groundstroke's legs and
+// hips, with the follow-through carried on, long and low, out in front. On the
+// backhand the free hand lets go of the racket and swings back behind for balance.
+const slicePose = makePose();
+function shapeSlice(p, s) {
+  const sw = s.swing;
+  if (!sw || sw.kind !== 'slice' || !STROKES.has(s.action) || sw.volley) return;
+  const t = s.actionT, c = SWING.ideal;
+  const back = s.action === 'backhand';
+  // the volley's punch, slowed a little after contact so the finish travels further
+  const vt = t <= c ? t : c + (t - c) * 0.75;
+  sampleClip(CLIPS[back ? 'bhVolley' : 'fhVolley'], vt, slicePose);
+  const w = Math.min(1, t / 0.04) * (1 - ease((t - 0.42) / 0.08)) * 0.9;
+  for (const key of SLICE_KEYS) p[key] += (slicePose[key] - p[key]) * w;
+  const post = ease((t - c) / 0.18);
+  p.rShX += 0.25 * post * w; // the finish reaches out towards the target
+  p.rElbow -= 0.25 * post * w;
+  p.lKnee += 0.12 * w; p.rKnee += 0.12 * w; // staying down through the ball
+  if (back) {
+    p.lGrip = 0; p.lThroat = 0;
+    const off = ease((t - 0.06) / 0.12);
+    p.lShX += (-0.6 - p.lShX) * off * w;
+    p.lShZ += (0.55 - p.lShZ) * off * w;
+    p.lElbow += (0.25 - p.lElbow) * off * w;
+  }
+}
+// the arms and racket come from the volley; the legs, hips and torso stay the groundstroke's
+const SLICE_KEYS = ['rShX', 'rShZ', 'rShY', 'rElbow', 'rWristX', 'rWristY', 'rWristZ', 'rkX', 'rkY', 'rkZ', 'rkW', 'lShX', 'lShZ', 'lShY', 'lElbow', 'lGrip', 'lThroat', 'headX', 'headY'];
+
 // ---------------------------------------------------------------- reactions
 // Short animations between points, layered over the standing pose: celebrations,
 // frustration, and the occasional racket thrown to the ground. Each takes the time t
@@ -1381,6 +1411,7 @@ export function createCharacter(options = {}) {
     } else if (acting) {
       sampleClip(CLIPS[s.action], s.actionT, clip);
       shapeStroke(clip, s);
+      shapeSlice(clip, s);
       // no two swings alike: after contact the finish turns further or less, rises
       // higher or lower, and the knees drive more or less, around the player's own style
       if (STROKES.has(s.action) && s.actionT > SWING.ideal) {

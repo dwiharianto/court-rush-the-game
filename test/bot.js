@@ -67,7 +67,7 @@ export function createBot(profile, rng) {
       if (serving && g.timer > 0.6) {
         inp.drive = true;
         const err = bot.forceServeError !== null ? bot.forceServeError : gauss() * P.serveTiming;
-        serveAt = g.tossApexTime + err;
+        serveAt = err; // added to this toss's top once it is up (tosses vary)
         serveAim = (rng() * 2 - 1) * 0.8;
       }
       return inp;
@@ -75,7 +75,7 @@ export function createBot(profile, rng) {
     if (g.state === 'toss') {
       if (serving) {
         inp.x = serveAim;
-        if (h.action === 'toss' && g.timer >= serveAt && !bot.passive) inp.drive = true;
+        if (h.action === 'toss' && g.timer >= g.tossApexTime + serveAt && !bot.passive) inp.drive = true;
       }
       return inp;
     }

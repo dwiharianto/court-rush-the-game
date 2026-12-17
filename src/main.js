@@ -65,6 +65,7 @@ export function createGame(options = {}) {
   let match = createMatch({ gamesToWin: options.gamesToWin ?? NAMES.gamesToWin, firstServer: options.firstServer ?? 0 });
   let serveError = 0; // timing error of the serve in progress
   let cpuServeError = 0;
+  let tossVy = TOSS_VY, tossOff = 0; // this toss: launch speed, and how far it strayed from the ideal spot
   let afterPause = 'serve'; // what follows the pointOver pause
 
   const g = {
@@ -243,11 +244,20 @@ export function createGame(options = {}) {
   function startToss() {
     const p = players[match.server];
     setAction(p, 'toss');
-    ball.x = p.x + p.right * SERVE.tossSide;
+    // no two tosses alike: a little higher or lower, further in front or to the side;
+    // now and then one goes astray (best let it drop and toss again)
+    const bad = rng() < SERVE.badToss;
+    const offSide = bad ? (rng() < 0.5 ? -1 : 1) * SERVE.badTossOff : gauss() * SERVE.tossDrift;
+    const offFront = gauss() * SERVE.tossDrift;
+    tossOff = Math.hypot(offSide, offFront);
+    const apex = SERVE.tossApex + gauss() * SERVE.tossVary;
+    tossVy = Math.sqrt(2 * BALL.gravity * (apex - SERVE.tossY0));
+    g.tossApexTime = tossVy / BALL.gravity;
+    ball.x = p.x + p.right * (SERVE.tossSide + offSide);
     ball.y = SERVE.tossY0;
-    ball.z = p.z - p.sign * SERVE.tossFront;
+    ball.z = p.z - p.sign * (SERVE.tossFront + offFront);
     ball.vx = ball.vz = 0;
-    ball.vy = TOSS_VY;
+    ball.vy = tossVy;
     g.state = 'toss';
     g.timer = 0;
     cpuServeError = gauss() * level.serveError;
@@ -267,7 +277,7 @@ export function createGame(options = {}) {
 
   function startServeSwing(kind, power = null) {
     const p = players[match.server];
-    serveError = g.timer - TOSS_APEX_T; // negative: early, positive: late
+    serveError = g.timer - g.tossApexTime; // negative: early, positive: late (against this toss's top)
     setAction(p, 'serve');
     p.swing = { kind, hand: 1, plan: null, done: false, power };
     considerSplit(players[1 - p.side]);
@@ -296,11 +306,14 @@ export function createGame(options = {}) {
     const over = Math.max(0, Math.abs(e) - SERVE.perfect) * (second ? SERVE.secondForgive : 1);
     const boxX = -serverSideX(); // the diagonal box
     const aim = human ? input.x : ai.serveAim(second, boxX, players[0].x);
-    const tx = boxX * COURT.singlesHalf / 2 + aim * SERVE.aimX + gauss() * SERVE.scatter * over;
+    // a toss off its spot is hit off balance: wider, and a touch slower
+    const offToss = Math.max(0, tossOff - SERVE.tossDrift);
+    const tx = boxX * COURT.singlesHalf / 2 + aim * SERVE.aimX + gauss() * (SERVE.scatter * over + SERVE.tossScatter * offToss);
     // too early sends it long, too late drags it down into the net
     const depth = (second ? SERVE.secondDepth : SERVE.depth) + (e < 0 ? over * SERVE.longRate : -over * SERVE.shortRate);
     let speed = human ? (perfect ? SERVE.perfectSpeed : SERVE.speed) : level.serveSpeed * (perfect ? 1.12 : 1);
     if (second) speed *= SERVE.secondFactor;
+    speed *= 1 - SERVE.tossSlow * offToss;
     if (s.kind === 'slice') speed *= SERVE.sliceFactor;
     speed *= 1 - STAMINA.shotLoss * tiredness(p);
     tire(p, STAMINA.serve);
@@ -800,7 +813,8 @@ export function createGame(options = {}) {
         if (g.state === 'serveReady') {
           holdBall(cpu);
           if (g.timer >= SERVE.cpuDelay) startToss();
-        } else if (cpu.action === 'toss' && g.timer >= TOSS_APEX_T + cpuServeError) startServeSwing('drive');
+        } else if (cpu.action === 'toss' && tossOff <= SERVE.letDrop && g.timer >= g.tossApexTime + cpuServeError) startServeSwing('drive');
+        // a toss gone astray: the CPU lets it drop and tosses again
       }
       return;
     }

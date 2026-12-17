@@ -490,6 +490,11 @@ export const SERVE = {
   tossApex: 3.0, // top of the toss
   tossFront: 0.35, // toss position in front of the server
   tossSide: 0.12, // and toward the hitting side
+  tossVary: 0.12, // metres: spread of the toss's height (its top comes earlier or later)
+  tossDrift: 0.06, // metres: spread of where it goes up, front and side
+  badToss: 0.04, badTossOff: 0.38, // chance of a toss gone astray, and how far off
+  letDrop: 0.25, // the CPU lets a toss this far off drop and tosses again
+  tossScatter: 3, tossSlow: 0.25, // a toss off its spot: metres of extra scatter, and speed lost, per metre off
   retossHeight: 1.15, // an unhit toss falling below this is simply retaken
   perfect: 0.06, // seconds either side of the top of the toss
   speed: 41, // launch m/s (about 148 km/h)
