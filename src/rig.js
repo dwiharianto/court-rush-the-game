@@ -531,6 +531,10 @@ export function createBodyRig(body, options = {}) {
   function updateCloth(dt) {
     if (cloth) cloth.update(dt, object3d, current);
   }
+  // 0 dry .. 1 soaked through
+  function setSweat(v) {
+    if (cloth) cloth.uniforms.uSweat.value = Math.max(0, Math.min(1, v));
+  }
 
   // faces: weights 0..1 by name (smile, shout, grimace, sad, blink)
   function setExpression(w) {
@@ -538,7 +542,7 @@ export function createBodyRig(body, options = {}) {
     if (!dict || !inf) return;
     for (const [name, i] of Object.entries(dict)) inf[i] = w[name] || 0;
   }
-  return { object3d, racket, leftHand, pose: current, setPose, applyGrip, aimRacket, reachRacket, updateCloth, mesh, legs: legInfo, setExpression };
+  return { object3d, racket, leftHand, pose: current, setPose, applyGrip, aimRacket, reachRacket, updateCloth, setSweat, mesh, legs: legInfo, setExpression };
 }
 
 // A trainer on each foot: a rounded upper and a sole, sized from the foot itself
@@ -776,6 +780,8 @@ const CLOTH = {
   maxOffset: 0.07,
   twistStiffness: 110, twistDamping: 12, maxTwist: 0.3,
   flutter: 0.009, // ripple size (m) at full speed
+  underarm: 0.155, // sideways distance of the armpits on the rest-pose shirt
+  sweatDark: 0.32, sweatGloss: 0.55, // a soaked patch: this much darker, and this rough (dry is 0.88)
 };
 
 function createCloth(mesh, A, material) {
@@ -807,20 +813,42 @@ function createCloth(mesh, A, material) {
   }
   mesh.geometry.setAttribute('cloth', new THREE.BufferAttribute(attr, 3));
 
+  // Sweat: where a shirt soaks through first, 1 at the centre of each patch: down the
+  // spine, the middle of the chest, under the arms. Measured on the shirt in its rest
+  // pose (+z is the front). As a match goes on the patches spread out from these centres.
+  const sweat = new Float32Array(n);
+  const yr = hi[0] - lo[0] || 1;
+  const bell = (v, c, w) => Math.exp(-(((v - c) / w) ** 2));
+  for (let i = 0; i < n; i++) {
+    if (A.piece[i] !== 0) continue;
+    const x = Math.abs(A.position[i * 3]), y = (A.position[i * 3 + 1] - lo[0]) / yr, z = A.position[i * 3 + 2];
+    const back = bell(x, 0, 0.075) * Math.min(1, Math.max(0, (y - 0.2) / 0.4)) * Math.min(1, Math.max(0, -z / 0.05));
+    const chest = 0.75 * bell(x, 0, 0.04) * bell(y, 0.62, 0.2) * Math.min(1, Math.max(0, (z - 0.05) / 0.05));
+    const pits = 0.9 * bell(x, C.underarm, 0.035) * bell(y, 0.8, 0.09) * bell(z, 0.02, 0.06); // at the sides, not on the chest
+    // a little unevenness so the edges are not perfect curves
+    const grain = 0.85 + 0.3 * (Math.sin(i * 12.9898) * 43758.5453 % 1 + 1) % 1;
+    sweat[i] = Math.max(back, chest, pits) * grain;
+  }
+  mesh.geometry.setAttribute('sweat', new THREE.BufferAttribute(sweat, 1));
+
   const uniforms = {
     uOff: { value: new THREE.Vector3() }, // hem offset, in the player's frame
     uTwist: { value: 0 },
     uFlutter: { value: 0 },
     uTime: { value: 0 },
     uLoose: { value: new THREE.Vector2(C.loose[0], C.loose[1]) },
+    uSweat: { value: 0 },
   };
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>
         attribute vec3 cloth;
+        attribute float sweat;
+        varying float vSweat;
         uniform vec3 uOff; uniform float uTwist; uniform float uFlutter; uniform float uTime; uniform vec2 uLoose;`)
       .replace('#include <skinning_vertex>', `#include <skinning_vertex>
+        vSweat = sweat;
         {
           float w = cloth.x, sleeve = cloth.y, isShorts = cloth.z;
           vec3 nrm = normalize(objectNormal);
@@ -836,6 +864,15 @@ function createCloth(mesh, A, material) {
           float ph = uTime * 11.0 + transformed.y * 9.0 + atan(transformed.x, transformed.z) * 2.0;
           transformed += nrm * sin(ph) * uFlutter * (w + 0.6 * sleeve);
         }`);
+    // sweat: patches that spread from their centres as uSweat rises, darker and glossier
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>
+        varying float vSweat; uniform float uSweat;`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        float wet = uSweat > 0.0 ? smoothstep(1.0 - uSweat, 1.0 - uSweat + 0.25, vSweat) * min(1.0, uSweat * 2.0) : 0.0;
+        diffuseColor.rgb *= 1.0 - ${C.sweatDark.toFixed(3)} * wet;`)
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+        roughnessFactor = mix(roughnessFactor, ${C.sweatGloss.toFixed(3)}, wet);`);
   };
   material.customProgramCacheKey = () => 'cloth';
   material.userData.cloth = uniforms; // for checks
@@ -844,6 +881,7 @@ function createCloth(mesh, A, material) {
   const pos = new THREE.Vector3(), vel = new THREE.Vector3(), acc = new THREE.Vector3(), target = new THREE.Vector3();
   let ready = false, twist = 0, twistV = 0, prevYaw = 0, time = 0;
   return {
+    uniforms,
     update(dt, object3d, pose) {
       if (dt <= 0) return;
       time += dt;

@@ -210,6 +210,7 @@ export const ANIM = {
   capturedStrokes: true, // strokes and serves from motion capture (false: the hand-made clips)
   reachStrength: 0.9, reachFront: 0.3, serveReachY: 2.8, // captured strokes: the racket arm reaches for the ball around contact
   gaitStride: 0.8, // captured gaits: distance per cycle, relative to the actor's (in leg lengths)
+  lungeFrom: 1.0, lungeFull: 1.45, // sideways distance to the ball at contact where a stroke turns into a lunge, and a full one
   entryBlend: 0.07, // seconds to blend from the current pose into a new stroke or serve
   springFreq: 26, // rad/s, smoothing springs on the body (higher is tighter)
   splitTime: 0.34, // split step duration: starts as the opponent swings, lands about as the ball is struck
@@ -348,6 +349,8 @@ export const STAMINA = {
   // at 0 stamina: top speed, acceleration and shot speed lost; aim error in metres
   speedLoss: 0.12, accelLoss: 0.25, shotLoss: 0.08, scatter: 0.9,
   cpuError: 0.06, // extra CPU miss chance at 0 stamina
+  // the shirt soaks through: per second of rally, plus more running hard (times fitness); about a set to show well
+  sweatBase: 0.0012, sweatRun: 0.005, sweatMax: 0.9,
 };
 
 // Shot power: hold the shot key to charge, release to swing (the swing starts on

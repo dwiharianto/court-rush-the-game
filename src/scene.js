@@ -46,6 +46,115 @@ function hardTexture(color, seed) {
   return noiseTexture(color, seed, { speckles: 14000, blotches: 12, light: '255,255,255', dark: '0,10,30' });
 }
 
+// ---------------------------------------------------------------- match wear
+// Wear that builds through a match where the players actually move: scuffed clay,
+// grass worn down to dirt behind the baselines, rubber from planted shoes on hard
+// courts, and ball marks that stay on clay. Painted into one transparent layer over
+// the playing area and cleared for each new match.
+const WEAR = {
+  width: 20, length: 36, px: [512, 1024], // metres covered, canvas size
+  step: 0.32, // metres moved between footfall stamps
+  serveEvery: 0.9, // seconds between stamps while a server stands at the baseline
+  refresh: 0.5, // seconds between texture uploads
+  clay: { foot: '125,50,30', footA: 0.03, footR: 0.32, mark: '80,30,16', markA: 0.6, plant: null, opacity: 0.85 },
+  grass: { foot: '150,128,82', footA: 0.03, footR: 0.42, mark: null, plant: '120,100,60', opacity: 0.8 },
+  hard: { foot: '30,32,38', footA: 0.008, footR: 0.3, mark: null, plant: '18,18,22', opacity: 0.7 },
+};
+function buildWear(scene) {
+  const [cw, ch] = WEAR.px;
+  const canvas = document.createElement('canvas');
+  canvas.width = cw; canvas.height = ch;
+  const g = canvas.getContext('2d');
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  const mat = new THREE.MeshStandardMaterial({
+    map: tex, transparent: true, depthWrite: false, roughness: 1,
+    polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3, // over the court, under the lines
+  });
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(WEAR.width, WEAR.length), mat);
+  mesh.rotation.x = -Math.PI / 2;
+  mesh.position.y = 0.003;
+  mesh.receiveShadow = true;
+  mesh.renderOrder = 2;
+  scene.add(mesh);
+  const sx = cw / WEAR.width, sz = ch / WEAR.length;
+  const px = (x) => (x + WEAR.width / 2) * sx, pz = (z) => (z + WEAR.length / 2) * sz;
+  let look = WEAR.clay, dirty = false, upload = 0;
+  const walked = [0, 0], still = [0, 0], last = [null, null];
+  // a soft blob: footfall wear
+  function blob(x, z, r, rgb, a) {
+    const cx = px(x), cy = pz(z), rx = r * sx;
+    const grad = g.createRadialGradient(cx, cy, 0, cx, cy, rx);
+    grad.addColorStop(0, `rgba(${rgb},${a})`);
+    grad.addColorStop(1, `rgba(${rgb},0)`);
+    g.fillStyle = grad;
+    g.fillRect(cx - rx, cy - rx, rx * 2, rx * 2);
+    dirty = true;
+  }
+  // clip: keep the wear inside the court (stadium clay sits on a dark floor, not more clay)
+  function clear(name, clip = false) {
+    look = WEAR[name] || WEAR.clay;
+    mat.opacity = look.opacity;
+    g.restore();
+    g.clearRect(0, 0, cw, ch);
+    g.save();
+    if (clip) {
+      g.beginPath();
+      g.rect(px(-COURT.doublesHalf), pz(-COURT.halfLength), COURT.doublesWidth * sx, COURT.length * sz);
+      g.clip();
+    }
+    walked[0] = walked[1] = still[0] = still[1] = 0;
+    last[0] = last[1] = null;
+    dirty = true;
+  }
+  return {
+    clear,
+    // players: the game's players; every few steps leaves a little wear where they are
+    step(players, dt) {
+      for (const p of players) {
+        const i = p.side, sp = Math.hypot(p.vx, p.vz);
+        const l = last[i];
+        const moved = l ? Math.hypot(p.x - l.x, p.z - l.z) : 0;
+        last[i] = { x: p.x, z: p.z };
+        if (moved > 1) continue; // placed for a new point, not walked
+        const airborne = p.swing && p.swing.dive && !p.swing.landed;
+        if (sp > 0.4 && !airborne) {
+          walked[i] += moved;
+          if (walked[i] >= WEAR.step) {
+            walked[i] = 0;
+            const k = Math.min(1.6, 0.5 + sp / 5) * (p.slide ? 1.6 : 1);
+            blob(p.x + (Math.random() - 0.5) * 0.3, p.z + (Math.random() - 0.5) * 0.3, look.footR, look.foot, look.footA * k);
+          }
+        } else if (p.action === 'serveReady' || p.action === 'toss') {
+          still[i] += dt;
+          if (still[i] >= WEAR.serveEvery) { still[i] = 0; blob(p.x, p.z, look.footR * 0.8, look.foot, look.footA); }
+        }
+      }
+      upload += dt;
+      if (dirty && upload >= WEAR.refresh) { tex.needsUpdate = true; dirty = false; upload = 0; }
+    },
+    // a ball mark that stays (clay): a small oval stretched along the flight
+    ballMark(x, z) {
+      if (!look.mark) return;
+      g.fillStyle = `rgba(${look.mark},${look.markA})`;
+      g.beginPath();
+      g.ellipse(px(x), pz(z), 0.045 * sx, 0.085 * sz, 0, 0, Math.PI * 2);
+      g.fill();
+      dirty = true;
+    },
+    // a shoe planted hard to push off (hard courts: a rubber streak; grass: a torn patch)
+    plant(x, z) {
+      if (!look.plant) return;
+      g.fillStyle = `rgba(${look.plant},0.18)`;
+      g.beginPath();
+      g.ellipse(px(x), pz(z), 0.06 * sx, 0.16 * sz, Math.random() * Math.PI, 0, Math.PI * 2);
+      g.fill();
+      dirty = true;
+    },
+  };
+}
+
 // ---------------------------------------------------------------- court
 function buildCourt(scene) {
   const floorTex = noiseTexture(COLORS.floor, 7, { speckles: 5000, blotches: 20, light: '200,205,215', dark: '0,0,0' });
@@ -765,6 +874,10 @@ export function createWorld() {
   let venue = 'stadium';
   const ballView = buildBall(scene);
   const slideFx = buildSlideFx(scene);
+  const wear = buildWear(scene);
+  let surfaceName = DEFAULT_SURFACE;
+  const clearWear = () => wear.clear(surfaceName, surfaceName === 'clay' && venue !== 'club');
+  clearWear();
   const landing = buildLandingMarker(scene);
   let fxHold = false;
   const deadBallMat = new THREE.MeshStandardMaterial({ color: 0xd9f23c, emissive: 0x8fa81a, emissiveIntensity: 0.55, roughness: 0.7 });
@@ -897,7 +1010,9 @@ export function createWorld() {
     setWind(w) { club.setWind(w); },
     // 'stadium' or 'club': the show court in its arena, or a country club court outdoors
     setVenue(name) {
+      const was = venue;
       venue = name === 'club' ? 'club' : 'stadium';
+      if (venue !== was) clearWear();
       const atClub = venue === 'club';
       boards.group.visible = !atClub;
       club.group.visible = atClub;
@@ -940,7 +1055,11 @@ export function createWorld() {
     },
     // the rally on the next court, for its distant sounds
     onAmbientHit: club.onHit,
-    updateBall: ballView.update, addBounceMark: (x, z) => { if (marks) ballView.addMark(x, z); },
+    updateBall: ballView.update, addBounceMark: (x, z) => { if (marks) ballView.addMark(x, z); wear.ballMark(x, z); },
+    // match wear: footfalls each frame, shoes planted hard, cleared for a new match
+    wearStep: (players, dt) => wear.step(players, dt),
+    addPlant: (x, z) => wear.plant(x, z),
+    resetWear: () => clearWear(),
     addSlideTrail: (...a) => { if (marks) slideFx.addTrail(...a); },
     slideDust: (...a) => { if (marks) slideFx.puff(...a); },
     setLandingMarker: (m, dt) => landing.set(m, dt),
@@ -998,6 +1117,7 @@ export function createWorld() {
     setSurface(name) {
       court.setSurface(name);
       marks = !!(SURFACES[name] && SURFACES[name].marks);
+      if (name !== surfaceName) { surfaceName = name; clearWear(); }
     },
   };
 }

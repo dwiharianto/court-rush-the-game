@@ -26,6 +26,7 @@ function makePlayer(side, speed, fitness = 1) {
     swing: null, // { kind, hand, plan, done }
     slide: false, slideT: 0, slideX: 0, slideZ: 0, // a slide in progress and where it started
     chaseT: 0, // seconds spent running near top speed
+    sweat: 0, // 0 dry shirt .. soaked, for the view
     stamina: 1, fitness, // stamina 1 fresh to 0 spent; fitness scales how fast it is used
     resting: false, // between points (for the animation)
   };
@@ -170,6 +171,8 @@ export function createGame(options = {}) {
     if (pause) { rest(p, STAMINA.restPause * dt); return; }
     if (g.state !== 'rally') return;
     const v = Math.hypot(p.vx, p.vz) / p.speed;
+    // sweat soaks into the shirt through the match (cosmetic: it never affects play)
+    p.sweat = Math.min(STAMINA.sweatMax, p.sweat + (STAMINA.sweatBase + STAMINA.sweatRun * v * v) * p.fitness * dt);
     if (v < 0.2) rest(p, STAMINA.restRally * dt);
     else tire(p, STAMINA.run * v * v * dt);
   }
@@ -1138,6 +1141,7 @@ async function boot() {
     showCourt(surface, venue);
     game = createGame({ difficulty, level, surface, gamesToWin, venue: venue || world.venue });
     world.clearDeadBalls();
+    world.resetWear();
     wasLive = false;
     rebuildView(1, look(cpu, 0xb3261e));
     hud.setNames(me.name, cpu.name);
@@ -1625,6 +1629,7 @@ async function boot() {
           break;
         case 'plant':
           audio.play('plant', { speed: e.speed, x: e.x, z: e.z });
+          world.addPlant(e.x, e.z);
           break;
         case 'slide':
           audio.play('slide', { speed: e.speed, x: e.x, z: e.z });
@@ -1911,6 +1916,7 @@ async function boot() {
       }
     }
     if (dustClock > 0.2) dustClock = 0.2;
+    if (!replaying && !cut.holding && game.state !== 'menu') world.wearStep(game.players, dt);
     world.updateFx(dt);
     // the crowd settles as a player gets ready to serve and stays quiet through the rally
     const st = game.state;

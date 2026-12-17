@@ -894,6 +894,18 @@ function shapeStroke(p, s) {
   p.lKnee += low * 1.3 - high * 0.4; p.rKnee += low * 1.3 - high * 0.4;
   p.lHip += low * 0.65 - high * 0.2; p.rHip += low * 0.65 - high * 0.2;
   p.torsoX += low * 0.45 - high * 0.15;
+  // a ball near the edge of reach: a lunge. The feet go wide, the hips drop over the
+  // bent leg on the ball's side and the body leans out towards the ball.
+  const lunge = clamp((sw.contactSide - ANIM.lungeFrom) / (ANIM.lungeFull - ANIM.lungeFrom), 0, 1) * w;
+  if (lunge > 0) {
+    const out = fore ? 1 : -1; // the ball's side: the player's right on a forehand
+    p.lHipZ += lunge * 0.32; p.rHipZ += lunge * 0.32;
+    const bentR = out > 0 ? 1 : 0.45, bentL = out > 0 ? 0.45 : 1; // the outside leg takes the weight
+    p.rKnee += lunge * 0.75 * bentR; p.lKnee += lunge * 0.75 * bentL;
+    p.rHip += lunge * 0.45 * bentR; p.lHip += lunge * 0.45 * bentL;
+    p.torsoZ += out * lunge * 0.3;
+    p.torsoX += lunge * 0.18;
+  }
   if (ANIM.capturedStrokes) return; // captured strokes: the arm reaches for the ball itself (reachTarget)
   if (fore) { p.rShZ += dh * 0.85; p.rShX += dh * 0.3; } else { p.rShX += dh * 0.55; p.rShZ += dh * 0.25; }
   // reaching: lean toward the ball (right for forehands), straighter arm, wider feet
@@ -1489,6 +1501,7 @@ export function createCharacter(options = {}) {
       }
     }
     rig.applyGrip(out.lGrip, out.lThroat);
+    if (rig.setSweat) rig.setSweat(s.sweat || 0);
     if (rig.updateCloth) rig.updateCloth(dt);
   }
 
