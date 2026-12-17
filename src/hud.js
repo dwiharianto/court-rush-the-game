@@ -435,11 +435,18 @@ export function createHud(doc = document) {
       timingTimer = setTimeout(() => timing.classList.remove('show'), 1100);
     },
     // kind: 'perfect' | 'early' | 'late'
-    showTiming(kind, prefix = '') {
+    // note: how the ball was met, when it was met badly (JAMMED, STRETCHED...)
+    showTiming(kind, prefix = '', note = '') {
       timing.textContent = (prefix ? prefix + ' ' : '') + kind.toUpperCase();
+      if (note) {
+        const n = doc.createElement('span');
+        n.className = 'note';
+        n.textContent = note;
+        timing.appendChild(n);
+      }
       timing.className = `show ${kind}`;
       clearTimeout(timingTimer);
-      timingTimer = setTimeout(() => timing.classList.remove('show'), 700);
+      timingTimer = setTimeout(() => timing.classList.remove('show'), note ? 1000 : 700);
     },
   };
 }

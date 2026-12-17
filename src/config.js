@@ -268,6 +268,32 @@ export const CONTACT = {
   reachY: 2.7,
 };
 
+// Footwork: where the ball is met decides the shot as much as timing does. A ball
+// at arm's length beside the body, around waist height, hit from set feet, is a
+// clean strike; one right into the body (jammed), at full stretch, at the shoe
+// tops or above the shoulder, or hit while still sprinting loses pace and control.
+// Each problem scales the shot's quality from 1 down to its floor.
+export const FOOTWORK = {
+  idealSide: [0.42, 1.05], // metres sideways from the body to the ball: arm plus racket
+  jammedAt: 0.1, // the ball right into the body
+  idealHeight: [0.5, 1.7], // groundstrokes: knee to shoulder; a volley is happy from `volleyLow` up
+  volleyLow: 0.7,
+  lowAt: 0.15, highAt: 2.6,
+  runFrom: 0.6, runTo: 1.0, // fraction of top speed as the swing starts: hitting on the run
+  floor: { jammed: 0.45, stretched: 0.45, low: 0.6, high: 0.7, run: 0.65 },
+  slideEase: 0.5, // sliding into the shot is a skill: half the on-the-run penalty
+  speedLoss: 0.28, // at quality 0: fraction of pace lost
+  scatter: 2.0, // metres of sideways error at quality 0
+  depthLoss: 0.3,
+  netRisk: 0.25, // chance at quality 0 that it flies low over the tape
+  cpu: 0.7, // the CPU's shots follow the same rules, a little softened (its plan already allows for stretch)
+  label: 0.82, // below this the player is told what went wrong
+  // Being set (in the ready stance, nearly still) as the opponent swings, the split
+  // step lets the player push off quicker for a moment; still running, they do not get it.
+  quickWindow: 0.9, // seconds from the opponent's swing
+  quickBoost: 1.3, // acceleration multiplier
+};
+
 // Dive: a swing at a ball passing just beyond normal reach becomes a sideways dive.
 // It reaches further, but the shot is weak and the player is down for a while.
 export const DIVE = {

@@ -1,6 +1,6 @@
 // Game core (state machine and fixed-step update) plus the browser boot.
 // createGame() has no rendering or DOM in it, so tests can run it headless.
-import { WALLS, AI, AUDIO, BALL, CALLS, CONTACT, COURT, DEFAULT_SURFACE, DIVE, POWER, STAMINA, NAMES, SPIN, SURFACES, PLAYER, RALLY, SERVE, SERVE_ANIM, SHOT, SMASH, SWING, VOLLEY } from './config.js';
+import { WALLS, AI, AUDIO, BALL, CALLS, CONTACT, COURT, DEFAULT_SURFACE, DIVE, FOOTWORK, POWER, STAMINA, NAMES, SPIN, SURFACES, PLAYER, RALLY, SERVE, SERVE_ANIM, SHOT, SMASH, SWING, VOLLEY } from './config.js';
 import { createBall, stepBall, planShot, predictAtPlane, lowerOverNet, copyBall } from './ball.js';
 import { createMatch, awardPoint, fault, serveFromRight, inSingles, inServiceBox, lineMargin, serviceMargin, tiredness } from './rules.js';
 import { createAI } from './ai.js';
@@ -71,6 +71,8 @@ export function createGame(options = {}) {
   // ------------------------------------------------------------ movement
   function drive(p, wx, wz, top, dt) {
     const speed = Math.hypot(p.vx, p.vz);
+    p.quickT = Math.max(0, (p.quickT || 0) - dt);
+    const quick = p.quickT > 0 ? FOOTWORK.quickBoost : 1; // set as the opponent swung: a sharp first step
     p.chaseT = speed >= p.speed * PLAYER.chaseSpeed ? p.chaseT + dt : 0;
     if (!p.slide && p.chaseT >= court.slideSprint) {
       // braking hard out of a long sprint slides; a hard reversal plants and pushes off instead
@@ -93,13 +95,13 @@ export function createGame(options = {}) {
         const ux = p.vx / speed, uz = p.vz / speed;
         let along = dx * ux + dz * uz;
         let ax = dx - along * ux, az = dz - along * uz;
-        const push = PLAYER.accelRun * (1 - PLAYER.accelFade * Math.min(1, speed / p.speed)) * (1 - STAMINA.accelLoss * tiredness(p));
+        const push = quick * PLAYER.accelRun * (1 - PLAYER.accelFade * Math.min(1, speed / p.speed)) * (1 - STAMINA.accelLoss * tiredness(p));
         along = Math.max(-PLAYER.brake * dt, Math.min(push * dt, along));
         const across = Math.hypot(ax, az), turnMax = PLAYER.turnGrip * dt;
         if (across > turnMax) { ax *= turnMax / across; az *= turnMax / across; }
         dx = along * ux + ax; dz = along * uz + az;
       } else {
-        const d = Math.hypot(dx, dz), max = PLAYER.accelStart * dt;
+        const d = Math.hypot(dx, dz), max = quick * PLAYER.accelStart * dt;
         if (d > max) { dx *= max / d; dz *= max / d; }
       }
       p.vx += dx;
@@ -262,6 +264,7 @@ export function createGame(options = {}) {
   function considerSplit(p) {
     if (p.action !== 'ready' || p.slide) return;
     if (Math.hypot(p.vx, p.vz) > PLAYER.splitMaxSpeed) return;
+    p.quickT = FOOTWORK.quickWindow; // set and ready: the next push-off is quicker
     if (lookRng() < PLAYER.splitSkip) return;
     events.push({ type: 'split', side: p.side });
   }
@@ -360,7 +363,7 @@ export function createGame(options = {}) {
     p.actionT = 0;
     // where the ball should be at contact, for the animation to shape the stroke
     const contactH = pr ? pr.y : 1.0, contactSide = pr ? Math.abs(bx - p.x) : 0.75;
-    p.swing = { kind: smash ? 'smash' : kind, hand, plan, volley, done: false, contactH, contactSide, dive, power };
+    p.swing = { kind: smash ? 'smash' : kind, hand, plan, volley, done: false, contactH, contactSide, dive, power, run: Math.hypot(p.vx, p.vz) / p.speed };
     considerSplit(players[1 - p.side]);
     if (dive) {
       endSlide(p, true);
@@ -384,7 +387,7 @@ export function createGame(options = {}) {
     tire(p, speed >= SHOT.driveSpeed ? STAMINA.power : STAMINA.hit);
     // a shot played under pressure: diving, sliding, at full stretch, or a CPU plan it was stretched for
     const sw = p.swing;
-    p.lastShotForced = !!(p.slide || (sw && (sw.dive || sw.contactSide > 1.2 || (sw.plan && sw.plan.stretch > 0.6))));
+    p.lastShotForced = !!(p.slide || (sw && (sw.dive || sw.contactSide > 1.2 || (sw.plan && sw.plan.stretch > 0.6) || sw.quality < 0.7)));
     const from = { x: ball.x, y: Math.max(SHOT.minContactHeight, ball.y), z: ball.z };
     // spin by shot: drives are topspin, slices and drop shots backspin, smashes flat
     const lift = kind === 'lob' ? SPIN.lob : kind === 'smash' ? SPIN.smash : kind === 'slice' ? SPIN.slice
@@ -411,6 +414,27 @@ export function createGame(options = {}) {
     events.push({ type: 'hit', side: p.side, kind, volley, kmh: Math.hypot(v.vx, v.vy, v.vz) * 3.6 });
   }
 
+  // Footwork: how well the player met the ball, from 1 (clean, set, at arm's length,
+  // around the waist) down towards the floors in FOOTWORK, and the worst problem by name.
+  function contactQuality(p, s, smash, volley) {
+    const F = FOOTWORK;
+    let q = 1, worst = 1, label = null;
+    const hurt = (f, name) => { q *= f; if (f < worst) { worst = f; label = name; } };
+    const ramp = (v, a, b) => Math.max(0, Math.min(1, (v - a) / (b - a)));
+    const side = Math.abs(ball.x - p.x);
+    const reach = smash ? SMASH.reachY : CONTACT.reachX;
+    if (side < F.idealSide[0]) hurt(1 - (1 - F.floor.jammed) * ramp(F.idealSide[0] - side, 0, F.idealSide[0] - F.jammedAt), 'jammed');
+    else if (side > F.idealSide[1] && !smash) hurt(1 - (1 - F.floor.stretched) * ramp(side, F.idealSide[1], reach), 'stretched');
+    if (!smash) {
+      const low = volley ? F.volleyLow : F.idealHeight[0];
+      if (ball.y < low) hurt(1 - (1 - F.floor.low) * ramp(low - ball.y, 0, low - F.lowAt), 'low');
+      else if (ball.y > F.idealHeight[1]) hurt(1 - (1 - F.floor.high) * ramp(ball.y, F.idealHeight[1], F.highAt), 'high');
+    }
+    const run = (1 - F.floor.run) * ramp(s.run || 0, F.runFrom, F.runTo) * (p.slide ? F.slideEase : 1);
+    if (run > 0) hurt(1 - run, 'run');
+    return { q, label: q < F.label ? label : null };
+  }
+
   // Contact happens when the ball reaches the hitting zone during the swing window.
   function tryContact(p) {
     const s = p.swing;
@@ -429,13 +453,23 @@ export function createGame(options = {}) {
     const kind = s.kind === 'smash' && !smash ? 'drive' : s.kind;
     const volley = !smash && ball.bounces === 0; // taken out of the air
 
+    const touch = kind === 'lob' || (volley && kind === 'slice');
+    const fw = contactQuality(p, s, smash, volley);
+    s.quality = fw.q;
+    // a badly met ball: slower, wider, shorter and lower over the net (touch shots keep their pace)
+    const miss = (1 - fw.q) * (s.plan ? FOOTWORK.cpu : 1);
+    const fwSpeed = touch ? 1 : 1 - FOOTWORK.speedLoss * miss;
+    const fwScatter = gauss() * FOOTWORK.scatter * miss;
+    const fwRisk = !smash && !touch && rng() < FOOTWORK.netRisk * miss;
+
     if (s.plan) { // CPU shot, already chosen
-      let speed = s.plan.speed;
+      let speed = s.plan.speed * fwSpeed;
       if (smash) speed *= SMASH.cpuSpeedFactor;
       else if (volley) speed *= VOLLEY.cpuSpeedFactor;
       // stretched, it is likelier to catch the tape
-      const risky = !smash && rng() < AI.netRisk + AI.netRiskStretch * (s.plan.stretch || 0);
-      launch(p, s.plan.tx, s.plan.tz, kind, speed, volley, risky);
+      const risky = fwRisk || (!smash && rng() < AI.netRisk + AI.netRiskStretch * (s.plan.stretch || 0));
+      const tz = s.plan.tz * (1 - FOOTWORK.depthLoss * miss);
+      launch(p, s.plan.tx + fwScatter, tz, kind, speed, volley, risky);
       return;
     }
     // Human shot: direction held at contact aims it, timing decides the quality.
@@ -456,7 +490,6 @@ export function createGame(options = {}) {
     }
     // power: faster, but the errors spread (less so when perfectly timed)
     const pw = s.power ?? POWER.tap;
-    const touch = kind === 'lob' || (volley && kind === 'slice');
     let wild = 0;
     if (!touch) {
       const f = volley ? POWER.volley : POWER.shot;
@@ -465,9 +498,12 @@ export function createGame(options = {}) {
       tx += gauss() * POWER.scatter * wild;
       depth += gauss() * POWER.depthSpread * wild;
     }
-    events.push({ type: 'timing', kind: perfect ? 'perfect' : e > 0 ? 'early' : 'late', error: e, smash, volley, power: pw });
+    speed *= fwSpeed;
+    tx += fwScatter;
+    depth *= 1 - FOOTWORK.depthLoss * miss;
+    events.push({ type: 'timing', kind: perfect ? 'perfect' : e > 0 ? 'early' : 'late', error: e, smash, volley, power: pw, footwork: fw.label, quality: fw.q });
     // a mistimed shot can fly low and clip the tape
-    const risky = !smash && ((!perfect && rng() < SHOT.netRiskChance * Math.min(1, Math.abs(e) / 0.1)) || rng() < POWER.netRisk * wild);
+    const risky = fwRisk || (!smash && ((!perfect && rng() < SHOT.netRiskChance * Math.min(1, Math.abs(e) / 0.1)) || rng() < POWER.netRisk * wild));
     launch(p, tx, -p.sign * depth, kind, speed, volley, risky);
   }
 
@@ -839,6 +875,9 @@ export function createGame(options = {}) {
 }
 
 // ---------------------------------------------------------------- browser boot
+// what the timing label adds when the ball was badly met
+const FOOTWORK_NOTES = { jammed: 'JAMMED', stretched: 'STRETCHED', low: 'LOW BALL', high: 'HIGH BALL', run: 'ON THE RUN' };
+
 async function boot() {
   const THREE = await import('three');
   const { RENDER } = await import('./config.js');
@@ -1563,7 +1602,7 @@ async function boot() {
           maybeGrunt(e);
           break;
         case 'timing':
-          hud.showTiming(e.kind, e.smash ? 'SMASH' : e.volley ? 'VOLLEY' : '');
+          hud.showTiming(e.kind, e.smash ? 'SMASH' : e.volley ? 'VOLLEY' : '', FOOTWORK_NOTES[e.footwork] || '');
           break;
         case 'split':
           views[e.side].splitStep();

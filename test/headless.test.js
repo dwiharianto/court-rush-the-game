@@ -222,6 +222,33 @@ test('a ball on the player\'s left is a backhand, and slice at the net is a drop
   assert.ok(bounce.z < 0 && bounce.z > -5.5, `drop volley lands short (z ${bounce.z.toFixed(2)})`);
 });
 
+// ---------------------------------------------------------------- footwork
+test('footwork: a ball into the body is jammed and comes off slower than one met at arm\'s length', () => {
+  const shot = (px) => {
+    const { log } = incoming({ px, pz: 13.5, tx: 0, tz: 10 });
+    return { hit: log.find((e) => e.type === 'hit' && e.side === 0), timing: log.find((e) => e.type === 'timing') };
+  };
+  const clean = shot(-0.75), jammed = shot(-0.05);
+  assert.ok(clean.hit && jammed.hit, 'both balls were hit');
+  assert.equal(clean.timing.footwork, null, 'at arm\'s length the ball is met cleanly');
+  assert.equal(jammed.timing.footwork, 'jammed');
+  assert.ok(jammed.timing.quality < clean.timing.quality);
+  assert.ok(jammed.hit.kmh < clean.hit.kmh - 5, `jammed ${jammed.hit.kmh.toFixed(0)} km/h vs clean ${clean.hit.kmh.toFixed(0)} km/h`);
+});
+
+test('footwork: a player set as the opponent swings pushes off quicker than one still on the move', () => {
+  const pushOff = (set) => {
+    const g = createGame({ rng: seededRng(5), firstServer: 1 });
+    g.start();
+    g.state = 'pointOver'; // free movement
+    const p = g.players[0];
+    Object.assign(p, { x: 0, z: 12.5, vx: 0, vz: 0, action: 'ready', quickT: set ? 0.9 : 0 });
+    for (let i = 0; i < 30; i++) g.step(BALL.fixedDt, { x: 1, y: 0, drive: false, slice: false, lob: false });
+    return p.x;
+  };
+  assert.ok(pushOff(true) > pushOff(false) + 0.05, 'the split step buys a quicker first step');
+});
+
 // ---------------------------------------------------------------- sliding
 function runThenRelease(heldAfter, runSeconds = 1.5) {
   const g = createGame({ rng: seededRng(4), firstServer: 1 });

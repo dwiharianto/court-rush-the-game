@@ -52,6 +52,7 @@ html, body {
 #timing.early { color: #ffb04a; }
 #timing.late { color: #ff6b5e; }
 #timing.call { color: #ffffff; }
+#timing .note { display: block; margin-top: 4px; font-size: 0.6em; letter-spacing: 0.24em; color: #ffd9a0; text-align: center; }
 
 @media (max-width: 560px) {
   #scoreboard { min-width: 190px; }
