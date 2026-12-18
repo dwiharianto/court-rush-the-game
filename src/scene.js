@@ -584,9 +584,9 @@ function buildDressing(scene) {
     bench.add(box(0.5, 0.06, 2.2, wood, 0, 0.46, 0));
     bench.add(box(0.06, 0.5, 2.2, wood, -0.26, 0.78, 0));
     for (const dz of [-0.95, 0.95]) bench.add(box(0.45, 0.46, 0.06, dark, 0, 0.23, dz));
-    bench.add(box(0.36, 0.3, 0.75, new THREE.MeshStandardMaterial({ color: s > 0 ? 0x2f9e58 : 0xe9e9e4, roughness: 0.8 }), 0.55, 0.15, 0.55)); // racket bag
-    bench.add(box(0.34, 0.4, 0.34, new THREE.MeshStandardMaterial({ color: 0x2b6cb0, roughness: 0.6 }), 0.5, 0.2, -0.75)); // cooler
-    bench.add(box(0.3, 0.04, 0.42, white, 0.02, 0.51, -0.3, { cast: false })); // towel
+    bench.add(box(0.36, 0.3, 0.75, new THREE.MeshStandardMaterial({ color: s > 0 ? 0x2f9e58 : 0xe9e9e4, roughness: 0.8 }), 0.55, 0.15, 0.55 * s)); // racket bag (each player sits between their bag and cooler)
+    bench.add(box(0.34, 0.4, 0.34, new THREE.MeshStandardMaterial({ color: 0x2b6cb0, roughness: 0.6 }), 0.5, 0.2, -0.75 * s)); // cooler
+    bench.add(box(0.3, 0.04, 0.42, white, 0.02, 0.51, 0.62 * s, { cast: false })); // towel
     bench.position.set(-8.75, 0, bz);
     scene.add(bench);
   }
@@ -811,7 +811,15 @@ function buildBall(scene) {
   }
   let nextMark = 0;
 
+  // new balls are a brighter yellow and lose their fluff (and some glow) game by game
+  const FRESH = new THREE.Color(0xe6ff2e), WORN = new THREE.Color(0xc9d84a), GLOW_FRESH = new THREE.Color(0xa6c41a), GLOW_WORN = new THREE.Color(0x76861f);
   return {
+    setAge(games) {
+      const u = Math.min(1, games / 9);
+      mesh.material.color.copy(FRESH).lerp(WORN, u);
+      mesh.material.emissive.copy(GLOW_FRESH).lerp(GLOW_WORN, u);
+      mesh.material.emissiveIntensity = 0.62 - 0.17 * u;
+    },
     update(ball, dt) {
       mesh.visible = blob.visible = ball.visible;
       if (ball.visible) {
@@ -1081,7 +1089,7 @@ export function createWorld() {
     },
     // the rally on the next court, for its distant sounds
     onAmbientHit: club.onHit,
-    updateBall: ballView.update, addBounceMark: (x, z) => { if (marks) ballView.addMark(x, z); wear.ballMark(x, z); },
+    updateBall: ballView.update, setBallAge: ballView.setAge, addBounceMark: (x, z) => { if (marks) ballView.addMark(x, z); wear.ballMark(x, z); },
     // match wear: footfalls each frame, shoes planted hard, cleared for a new match
     wearStep: (players, dt) => wear.step(players, dt),
     addPlant: (x, z) => wear.plant(x, z),

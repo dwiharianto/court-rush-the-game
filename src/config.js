@@ -543,6 +543,7 @@ export const RALLY = {
   pointDelay: 1.9, // pause after a point
   changeoverDelay: 3.4, // after a point that changes ends
   setBreakDelay: 4.4, // after a point that ends a set
+  sitDelay: 2.4, // after a point that sends the players to their benches
   matchOverDelay: 2.6,
   outX: 12, // ball leaving this box ends the point
   outZ: 20,
@@ -566,3 +567,48 @@ export const NAMES = {
     { text: 'PIXAVO', bg: '#2d1e4f', fg: '#e9ddff' },
   ],
 };
+
+// Approach shots: a groundstroke from inside the court with forward held goes deep and
+// low, and the player gets a quicker run in to the net behind it.
+export const APPROACH = {
+  zoneZ: 9.2, // within this distance of the net a groundstroke can be an approach
+  depth: 10.4, // where it lands
+  scatter: 0.8, // aim and depth spread, times the usual
+  speed: 0.96,
+  boostTime: 1.3, // seconds of quicker running toward the net after it
+  boost: 1.12,
+};
+
+// The angled volley: aimed wide and short, it lands near the sideline in front of the service line.
+export const ANGLE_VOLLEY = { x: 3.75, depth: 3.7, speed: 0.82 };
+
+// Momentum: a run of points and games lifts a player, a bad run weighs on them.
+// The effect is kept small: a little tighter or looser, never a different player.
+export const MOMENTUM = {
+  point: 0.11, game: 0.12, breakGame: 0.2, bigPoint: 0.08, // gains for the winner (the loser drops the same)
+  decay: 0.86, // per point, back toward even
+  roll: 0.55, // "on a roll" from here up
+  cpuNetRisk: 0.35, // the CPU's net risk scales by (1 - this * momentum)
+  cpuScatter: 0.35, // extra aim spread (m) when the CPU is down
+  humanScatter: 0.22, // extra aim spread (m) for the player when down
+};
+
+// Changeovers: players walk to their benches, sit, drink, towel down, and walk back.
+// Not after the first game of a set; longer at a set break.
+export const CHANGEOVER = {
+  walkSpeed: 2.7, // m/s
+  benchX: -8.0, // where they stop in front of the bench
+  seatX: -8.6, // where they sit
+  benchZ: 3.2, // either side of the umpire chair (times the player's side sign)
+  sit: 6.5, // seconds seated at a change of ends
+  setSit: 9, // at a set break
+  sitDown: 0.7, // easing back onto the bench
+  walkMax: 7, // a walk gives up and the players are put in place after this
+  rest: 0.05, // stamina per second while seated
+};
+
+// New balls: after the first 7 games, then every 9 (the warm-up counts as 2).
+export const NEW_BALLS = { first: 7, every: 9 };
+
+// Towelling off: after a long rally the CPU walks to the back corner for its towel.
+export const TOWEL = { rally: 9, sweat: 0.55, chance: 0.7, x: 7.4, z: 17.0, wait: 1.1, wipe: 1.6, extra: 4.4 };

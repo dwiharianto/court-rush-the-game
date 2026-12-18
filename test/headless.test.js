@@ -299,6 +299,7 @@ function serveSample(key, n, serveError = null, profile = 'solid') {
         cur = { type: e.serveType, kmh: e.kmh, fault: false, apex: null, path: [[b.x, b.z]], land: null, box: Math.sign(-b.x) };
       } else if (cur && (e.type === 'fault' || (e.type === 'point' && e.reason === 'doubleFault')) && e.server === 0) cur.fault = true;
       else if (cur && e.type === 'hit') cur.done = true;
+      if (cur && e.type === 'point') cur.done = true; // an ace: nothing more belongs to this serve
     }
     g.events.length = 0;
   }
@@ -1092,4 +1093,119 @@ test('reactions: every one plays out, and a thrown racket lands on the court and
   ch.emote('arms');
   ch.update(1 / 60, { ...s, vx: 3 });
   assert.equal(ch.emoting, null);
+});
+
+// One full set against the bot, with everything between points watched.
+function watchSet(seed = 5) {
+  const rng = seededRng(seed);
+  const g = createGame({ difficulty: 'normal', rng, gamesToWin: 6, setsToWin: 2 });
+  const bot = createBot('solid', rng);
+  g.start();
+  const log = [], seats = [];
+  let games = 0;
+  for (let i = 0; i < 120 * 60 * 40 && g.state !== 'matchOver' && (g.match.sets[0] + g.match.sets[1] < 1 || g.state !== 'serveReady'); i++) {
+    g.step(BALL.fixedDt, bot.think(g));
+    if (g.state === 'changeover' && g.breakInfo.phase === 'sit' && g.breakInfo.t > 2) {
+      seats.push(g.players.map((p) => ({ x: p.x, z: p.z, action: p.action })));
+    }
+    for (const e of g.events) {
+      if (e.type === 'point' && e.game) games++;
+      log.push({ ...e, games, state: g.state, mood: g.players.map((p) => p.mood) });
+    }
+    g.events.length = 0;
+  }
+  return { g, log, seats };
+}
+
+test('changeovers: to the benches after odd games (not the first), and at the set break', () => {
+  const { log, seats } = watchSet();
+  const games = log.filter((e) => e.type === 'point' && e.game);
+  assert.ok(games.length >= 6, 'a set was played');
+  for (const e of games) {
+    const total = e.set ? null : e.games; // games so far in this set (the first set)
+    const want = e.set ? 'set' : total % 2 === 1 && total !== 1 ? 'changeover' : null;
+    assert.equal(e.sit, want, `after game ${e.games}: ${e.sit}`);
+  }
+  const breaks = log.filter((e) => e.type === 'changeover');
+  assert.equal(breaks.length, games.filter((e) => e.sit).length, 'every one is taken');
+  // each goes walk, seated, stand up, and the next point is set up
+  for (const b of breaks) {
+    const after = log.slice(log.indexOf(b));
+    const order = ['seated', 'standUp', 'serveReady'].map((t) => after.findIndex((e) => e.type === t));
+    assert.ok(order[0] > 0 && order[1] > order[0] && order[2] > order[1], 'seated, up, then the next serve');
+  }
+  // sitting on their own bench, either side of the umpire's chair
+  assert.ok(seats.length > 0);
+  for (const s of seats) {
+    assert.ok(s.every((p) => p.action === 'sit' && Math.abs(p.x + 8.6) < 0.05));
+    assert.ok(s[0].z > 2.5 && s[1].z < -2.5);
+  }
+});
+
+test('a changeover can be skipped straight to the next point', () => {
+  const rng = seededRng(2);
+  const g = createGame({ difficulty: 'normal', rng });
+  g.start();
+  g._startBreak('changeover');
+  for (let i = 0; i < 60; i++) g.step(BALL.fixedDt, null);
+  assert.equal(g.state, 'changeover');
+  assert.ok(g.players[0].action === 'walk');
+  g.step(BALL.fixedDt, { x: 0, y: 0, drive: true, flat: false, slice: false, lob: false });
+  assert.equal(g.state, 'serveReady');
+  assert.ok(g.events.some((e) => e.type === 'breakSkipped'));
+});
+
+test('new balls after the first 7 games, then every 9', () => {
+  const m = [];
+  const rng = seededRng(11);
+  const g = createGame({ difficulty: 'hard', rng, gamesToWin: 6, setsToWin: 3 });
+  const bot = createBot('sharp', rng);
+  g.start();
+  let games = 0;
+  for (let i = 0; i < 120 * 60 * 90 && g.state !== 'matchOver' && games < 17; i++) {
+    g.step(BALL.fixedDt, bot.think(g));
+    for (const e of g.events) if (e.type === 'point' && e.game) { games++; if (e.newBalls) m.push(games); }
+    g.events.length = 0;
+  }
+  assert.ok(games >= 17, `games played: ${games}`);
+  assert.deepEqual(m, [7, 16]);
+});
+
+test('momentum: a run of points lifts the winner and weighs on the loser, then fades', () => {
+  const { log } = watchSet(8);
+  const points = log.filter((e) => e.type === 'point');
+  for (const e of points) assert.ok(Math.abs(e.mood[0]) <= 1 && Math.abs(e.mood[1]) <= 1);
+  // after any three points in a row to one side, that side is up and the other down
+  let checked = 0;
+  for (let k = 2; k < points.length; k++) {
+    const w = points[k].winner;
+    if (points[k - 1].winner === w && points[k - 2].winner === w) {
+      assert.ok(points[k].mood[w] > points[k - 3 >= 0 ? k - 3 : 0].mood[w] + 0.1 || points[k].mood[w] > 0.3, 'the winner rises');
+      assert.ok(points[k].mood[w] > points[k].mood[1 - w], 'and is above the loser');
+      checked++;
+    }
+  }
+  assert.ok(checked > 3, 'runs were seen');
+  assert.ok(points.some((e) => e.roll >= 0), 'someone went on a roll');
+});
+
+test('after a long rally the CPU may walk back for its towel, and is in place for the next point', () => {
+  const rng = seededRng(6);
+  const g = createGame({ difficulty: 'hard', rng });
+  const bot = createBot('sharp', rng);
+  g.start();
+  let towels = 0, wiped = false, readyAfter = 0;
+  for (let i = 0; i < 120 * 60 * 20 && towels < 2 && g.state !== 'matchOver'; i++) {
+    g.step(BALL.fixedDt, bot.think(g));
+    if (g.players[1].action === 'towel') {
+      wiped = true;
+      assert.ok(Math.abs(g.players[1].z) > 16 && Math.abs(g.players[1].x) > 7, 'at the back corner');
+    }
+    for (const e of g.events) {
+      if (e.type === 'towel') towels++;
+      if (e.type === 'serveReady' && wiped) { readyAfter++; assert.equal(g.players[1].towel, null); }
+    }
+    g.events.length = 0;
+  }
+  assert.ok(towels >= 1 && wiped && readyAfter >= 1, `towel trips: ${towels}`);
 });

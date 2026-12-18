@@ -489,7 +489,7 @@ export function createBodyRig(body, options = {}) {
 
   setPose(makePose());
   // leg geometry for the foot planner (human.js): thigh, shin, hip joints' sideways offset
-  const legInfo = { thigh: legs.thigh, shin: legs.shin, hipX: Math.abs(prep.head('upperleg01.L').x - prep.head('root').x), hipZ: prep.head('upperleg01.L').z };
+  const legInfo = { neutralHip: legs.neutralHip, hipJoint: legs.hipJoint, ankle: legs.ankle, thigh: legs.thigh, shin: legs.shin, hipX: Math.abs(prep.head('upperleg01.L').x - prep.head('root').x), hipZ: prep.head('upperleg01.L').z };
   // turns the racket hand so the racket's shaft points along dir (world), blended by w;
   // the racket keeps its roll from the pose
   const shaft = new THREE.Vector3(), want = new THREE.Vector3();

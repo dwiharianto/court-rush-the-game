@@ -1,6 +1,6 @@
 // Game core (state machine and fixed-step update) plus the browser boot.
 // createGame() has no rendering or DOM in it, so tests can run it headless.
-import { WALLS, AI, AUDIO, BALL, CALLS, CONTACT, COURT, DEFAULT_SURFACE, DIVE, FLAT, FOOTWORK, POWER, WIND, STAMINA, NAMES, SPIN, SURFACES, PLAYER, RALLY, SERVE, SERVE_ANIM, SERVE_TYPES, SHOT, SMASH, SWING, VOLLEY } from './config.js';
+import { ANGLE_VOLLEY, APPROACH, CHANGEOVER, MOMENTUM, NEW_BALLS, TOWEL, WALLS, AI, AUDIO, BALL, CALLS, CONTACT, COURT, DEFAULT_SURFACE, DIVE, FLAT, FOOTWORK, POWER, WIND, STAMINA, NAMES, SPIN, SURFACES, PLAYER, RALLY, SERVE, SERVE_ANIM, SERVE_TYPES, SHOT, SMASH, SWING, VOLLEY } from './config.js';
 import { createBall, stepBall, planShot, predictAtPlane, lowerOverNet, copyBall } from './ball.js';
 import { createMatch, awardPoint, fault, scoreText, serveFromRight, inSingles, inServiceBox, lineMargin, serviceMargin, tiredness } from './rules.js';
 import { createAI } from './ai.js';
@@ -29,6 +29,9 @@ function makePlayer(side, speed, fitness = 1) {
     sweat: 0, // 0 dry shirt .. soaked, for the view
     stamina: 1, fitness, // stamina 1 fresh to 0 spent; fitness scales how fast it is used
     resting: false, // between points (for the animation)
+    mood: 0, // momentum: -1 a bad run .. 1 on a roll
+    approachT: 0, // seconds of quicker running in behind an approach shot
+    towel: null, // a walk to the back corner for the towel, between points
   };
 }
 
@@ -70,6 +73,10 @@ export function createGame(options = {}) {
   let cpuServeError = 0;
   let tossVy = TOSS_VY, tossOff = 0; // this toss: launch speed, and how far it strayed from the ideal spot
   let afterPause = 'serve'; // what follows the pointOver pause
+  let sitDue = null; // after the pause: 'changeover' or 'set' (to the benches), or null
+  let brk = null; // the changeover in progress: { kind, phase: 'out' | 'sit' | 'back', t, sit }
+  let ballGames = 0; // games played with the balls in play (new balls: NEW_BALLS)
+  let gamesPlayed = 0;
 
   const g = {
     state: 'menu', // menu | serveReady | toss | rally | pointOver | matchOver
@@ -83,13 +90,17 @@ export function createGame(options = {}) {
     level,
     tossApexTime: TOSS_APEX_T,
     stats,
-    start, step,
+    get breakInfo() { return brk; },
+    get ballAge() { return ballGames; },
+    start, step, skipBreak,
+    _startBreak: (k) => startBreak(k), // for checks
   };
 
   // ------------------------------------------------------------ movement
   function drive(p, wx, wz, top, dt) {
     const speed = Math.hypot(p.vx, p.vz);
     p.quickT = Math.max(0, (p.quickT || 0) - dt);
+    p.approachT = Math.max(0, p.approachT - dt);
     const quick = p.quickT > 0 ? FOOTWORK.quickBoost : 1; // set as the opponent swung: a sharp first step
     p.chaseT = speed >= p.speed * PLAYER.chaseSpeed ? p.chaseT + dt : 0;
     if (!p.slide && p.chaseT >= court.slideSprint) {
@@ -170,6 +181,11 @@ export function createGame(options = {}) {
   function tire(p, amount) { p.stamina = Math.max(0, p.stamina - amount * p.fitness); }
   function rest(p, amount) { p.stamina = Math.min(1, p.stamina + amount); }
   function updateStamina(p, dt) {
+    if (g.state === 'changeover') {
+      p.resting = p.action === 'sit';
+      if (p.resting) rest(p, CHANGEOVER.rest * dt);
+      return;
+    }
     const pause = g.state === 'pointOver' || g.state === 'serveReady' || g.state === 'toss' || g.state === 'review';
     p.resting = g.state === 'pointOver' && p.action === 'ready';
     if (pause) { rest(p, STAMINA.restPause * dt); return; }
@@ -196,7 +212,8 @@ export function createGame(options = {}) {
   }
 
   function topSpeed(p) {
-    return p.speed * (p.action === 'ready' ? (p.charge ? POWER.chargeMove : 1) : PLAYER.swingMoveFactor) * (1 - STAMINA.speedLoss * tiredness(p));
+    return p.speed * (p.action === 'ready' ? (p.charge ? POWER.chargeMove : 1) : PLAYER.swingMoveFactor) * (1 - STAMINA.speedLoss * tiredness(p))
+      * (p.approachT > 0 ? APPROACH.boost : 1);
   }
 
   function setAction(p, action) {
@@ -227,7 +244,7 @@ export function createGame(options = {}) {
     server.z = server.sign * (COURT.halfLength + SERVE.standBehind);
     receiver.x = -sx * SERVE.receiverX;
     receiver.z = receiver.sign * (COURT.halfLength + SERVE.receiverBehind);
-    for (const p of players) { p.vx = p.vz = 0; p.chaseT = 0; endSlide(p, true); }
+    for (const p of players) { p.vx = p.vz = 0; p.chaseT = 0; p.towel = null; p.approachT = 0; endSlide(p, true); }
     setAction(server, 'serveReady');
     setAction(receiver, 'ready');
     ball.visible = true;
@@ -514,9 +531,12 @@ export function createGame(options = {}) {
       if (smash) speed *= SMASH.cpuSpeedFactor;
       else if (volley) speed *= VOLLEY.cpuSpeedFactor;
       // stretched, it is likelier to catch the tape
-      const risky = fwRisk || (!smash && rng() < AI.netRisk + AI.netRiskStretch * (s.plan.stretch || 0));
+      // momentum: a confident CPU finds the net a little less often, a rattled one more, and sprays it
+      const m = p.mood;
+      const risky = fwRisk || (!smash && rng() < (AI.netRisk + AI.netRiskStretch * (s.plan.stretch || 0)) * (1 - MOMENTUM.cpuNetRisk * m));
       const tz = s.plan.tz * (1 - FOOTWORK.depthLoss * miss);
-      launch(p, s.plan.tx + fwScatter, tz, kind, speed, volley, risky);
+      const shaky = m < 0 ? gauss() * MOMENTUM.cpuScatter * -m : 0;
+      launch(p, s.plan.tx + fwScatter + shaky, tz, kind, speed, volley, risky);
       return;
     }
     // Human shot: direction held at contact aims it, timing decides the quality.
@@ -529,8 +549,16 @@ export function createGame(options = {}) {
     else if (input.y < -0.3) depth = A.depthShort;
     let speed = A.perfectSpeed;
     const flat = kind === 'flat' && !smash && !volley;
+    // an approach: a groundstroke from inside the court with forward held, played deep, then in to the net
+    const approach = !smash && !volley && kind !== 'lob' && Math.abs(p.z) <= APPROACH.zoneZ && input.y > 0.3;
+    if (approach) depth = APPROACH.depth;
+    // the angled volley: wide and short, out past the sideline's reach
+    const angled = volley && kind !== 'slice' && Math.abs(input.x) > 0.5 && input.y < -0.3;
+    if (angled) { tx = Math.sign(input.x) * ANGLE_VOLLEY.x; depth = ANGLE_VOLLEY.depth; }
     if (volley && kind === 'slice') { depth = VOLLEY.dropDepth; speed = VOLLEY.dropSpeed / SHOT.sliceFactor; }
     else if (!perfect) speed = smash ? SMASH.speed : volley ? VOLLEY.speed : SHOT.driveSpeed;
+    if (angled) speed *= ANGLE_VOLLEY.speed;
+    if (approach) speed *= APPROACH.speed;
     if (!perfect) {
       // early pulls the ball across the body, late pushes it the other way
       tx += -s.hand * p.right * e * SHOT.timingShift;
@@ -543,9 +571,12 @@ export function createGame(options = {}) {
       const f = volley ? POWER.volley : POWER.shot;
       speed *= f[0] + f[1] * pw;
       wild = pw * pw * (perfect ? POWER.calm : 1);
-      tx += gauss() * POWER.scatter * wild;
-      depth += gauss() * POWER.depthSpread * wild;
+      const k = approach ? APPROACH.scatter : 1;
+      tx += gauss() * POWER.scatter * wild * k;
+      depth += gauss() * POWER.depthSpread * wild * k;
     }
+    // a bad run: the arm tightens a little
+    if (p.mood < 0 && !touch) tx += gauss() * MOMENTUM.humanScatter * -p.mood;
     if (flat) {
       // through the ball: faster, with less margin for error
       speed *= FLAT.speed;
@@ -556,7 +587,8 @@ export function createGame(options = {}) {
     speed *= fwSpeed;
     tx += fwScatter;
     depth *= 1 - FOOTWORK.depthLoss * miss;
-    events.push({ type: 'timing', kind: perfect ? 'perfect' : e > 0 ? 'early' : 'late', error: e, smash, volley, power: pw, footwork: fw.label, quality: fw.q });
+    if (approach) p.approachT = APPROACH.boostTime;
+    events.push({ type: 'timing', kind: perfect ? 'perfect' : e > 0 ? 'early' : 'late', error: e, smash, volley, power: pw, footwork: fw.label, quality: fw.q, approach, angled });
     // a mistimed shot can fly low and clip the tape
     const risky = fwRisk || (!smash && ((!perfect && rng() < SHOT.netRiskChance * Math.min(1, Math.abs(e) / 0.1)) || rng() < POWER.netRisk * wild
       || (flat && rng() < FLAT.netRisk * (perfect ? FLAT.calm : 1))));
@@ -587,8 +619,21 @@ export function createGame(options = {}) {
     ball.inPlay = false;
     ball.isServe = false;
     const server = match.server;
+    const big = bigPoint(winner, server);
     countPoint(winner, reason, server);
     const result = awardPoint(match, winner);
+    const roll = moveMomentum(winner, result, server, big);
+    // new balls: after the first NEW_BALLS.first games, then every NEW_BALLS.every
+    let newBalls = false;
+    if (result.game) {
+      ballGames++; gamesPlayed++;
+      if (!match.over && (gamesPlayed === NEW_BALLS.first || (gamesPlayed > NEW_BALLS.first && (gamesPlayed - NEW_BALLS.first) % NEW_BALLS.every === 0))) {
+        newBalls = true; ballGames = 0;
+      }
+    }
+    // to the benches: at a change of ends after a game (not the first of a set), and at every set break
+    const gamesNow = match.games[0] + match.games[1];
+    sitDue = match.over ? null : result.set ? 'set' : result.game && result.ends && gamesNow !== 1 ? 'changeover' : null;
     if (result.game) {
       const r = result.set ? STAMINA.setBreak : result.ends ? STAMINA.changeover : STAMINA.gameRest;
       for (const p of players) rest(p, r);
@@ -596,12 +641,109 @@ export function createGame(options = {}) {
     if (endsNow !== match.ends) { wind.x = -wind.x; wind.z = -wind.z; }
     endsNow = match.ends;
     g.state = 'pointOver';
-    g.timer = match.over ? RALLY.matchOverDelay : result.set ? RALLY.setBreakDelay : result.ends ? RALLY.changeoverDelay : RALLY.pointDelay;
+    g.timer = match.over ? RALLY.matchOverDelay : sitDue ? RALLY.sitDelay : result.ends ? RALLY.changeoverDelay : RALLY.pointDelay;
     afterPause = match.over ? 'matchOver' : 'serve';
+    // after a long rally the CPU may walk back for its towel (its own random stream: play is unchanged)
+    const cpu = players[1];
+    if (!match.over && !sitDue && (g.rallyHits >= TOWEL.rally || (cpu.sweat > TOWEL.sweat && g.rallyHits >= 5)) && lookRng() < TOWEL.chance) {
+      const sx = cpu.x !== 0 ? Math.sign(cpu.x) : 1;
+      cpu.towel = { x: sx * TOWEL.x, z: cpu.sign * TOWEL.z, t: 0 };
+      g.timer += TOWEL.extra;
+    }
     events.push({
       type: 'point', winner, reason, serveReason, server, hitter: ball.lastHitter, rallyHits: g.rallyHits,
       game: result.game, set: result.set, match: result.match, tiebreak: result.tiebreak, ends: result.ends,
+      newBalls, sit: sitDue, big, mood: [players[0].mood, players[1].mood], roll,
     });
+  }
+
+  // a big point: one that can win a game for the receiver (a break point), or a set or the match
+  function bigPoint(winner, server) {
+    const P = match.points, receiver = 1 - server;
+    if (match.tiebreak) return Math.max(P[0], P[1]) >= tiebreakToNow() - 1 && Math.abs(P[0] - P[1]) >= 1;
+    return P[receiver] >= 3 && P[receiver] > P[server];
+  }
+  const tiebreakToNow = () => (match.gamesToWin <= 4 ? 5 : 7);
+
+  // momentum: the winner rises, the loser drops, everything drifts back toward even;
+  // returns the side that has just gone on a roll, or -1
+  function moveMomentum(winner, result, server, big) {
+    const loser = 1 - winner;
+    let gain = MOMENTUM.point + (big ? MOMENTUM.bigPoint : 0);
+    if (result.game) gain += server === loser ? MOMENTUM.breakGame : MOMENTUM.game;
+    const before = players[winner].mood;
+    for (const p of players) p.mood *= MOMENTUM.decay;
+    players[winner].mood = Math.min(1, players[winner].mood + gain);
+    players[loser].mood = Math.max(-1, players[loser].mood - gain);
+    return before < MOMENTUM.roll && players[winner].mood >= MOMENTUM.roll ? winner : -1;
+  }
+
+  // ------------------------------------------------------------ changeovers
+  // a walking step toward a spot; true once there
+  function walkTo(p, tx, tz, dt) {
+    const dx = tx - p.x, dz = tz - p.z, d = Math.hypot(dx, dz);
+    if (d < 0.04) { p.vx = p.vz = 0; return true; }
+    const sp = Math.min(CHANGEOVER.walkSpeed, d * 2.5 + 0.4);
+    const k = Math.min(1, sp * dt / d);
+    p.vx = (dx / d) * sp; p.vz = (dz / d) * sp;
+    p.x += dx * k; p.z += dz * k;
+    return false;
+  }
+  // where each player stands for the next point
+  function serveSpots() {
+    const server = players[match.server], sx = serverSideX();
+    const spots = [];
+    spots[server.side] = { x: sx * SERVE.standX, z: server.sign * (COURT.halfLength + SERVE.standBehind) };
+    spots[1 - server.side] = { x: -sx * SERVE.receiverX, z: -server.sign * (COURT.halfLength + SERVE.receiverBehind) };
+    return spots;
+  }
+  function startBreak(kind) {
+    brk = { kind, phase: 'out', t: 0, sit: kind === 'set' ? CHANGEOVER.setSit : CHANGEOVER.sit };
+    g.state = 'changeover';
+    g.timer = 0;
+    ball.visible = false;
+    for (const p of players) { setAction(p, 'walk'); p.towel = null; p.approachT = 0; endSlide(p, true); p.charge = null; }
+    events.push({ type: 'changeover', kind, sit: brk.sit });
+  }
+  function stepBreak(dt) {
+    brk.t += dt;
+    if (brk.phase === 'out') {
+      let there = true;
+      for (const p of players) {
+        if (walkTo(p, CHANGEOVER.benchX, p.sign * CHANGEOVER.benchZ, dt)) { if (p.action !== 'sit') setAction(p, 'sit'); }
+        else there = false;
+      }
+      if (there || brk.t > CHANGEOVER.walkMax) {
+        brk.phase = 'sit'; brk.t = 0;
+        for (const p of players) { p.x = CHANGEOVER.benchX; p.z = p.sign * CHANGEOVER.benchZ; p.vx = p.vz = 0; if (p.action !== 'sit') setAction(p, 'sit'); }
+        events.push({ type: 'seated', kind: brk.kind });
+      }
+    } else if (brk.phase === 'sit') {
+      // back onto the bench, then still
+      const u = Math.min(1, brk.t / CHANGEOVER.sitDown);
+      for (const p of players) { p.x = CHANGEOVER.benchX + (CHANGEOVER.seatX - CHANGEOVER.benchX) * u * u * (3 - 2 * u); p.vx = p.vz = 0; }
+      if (brk.t >= brk.sit) {
+        brk.phase = 'back'; brk.t = 0;
+        for (const p of players) { p.x = CHANGEOVER.benchX; setAction(p, 'walk'); }
+        events.push({ type: 'standUp', kind: brk.kind });
+      }
+    } else {
+      const spots = serveSpots();
+      let there = true;
+      for (const p of players) if (!walkTo(p, spots[p.side].x, spots[p.side].z, dt)) there = false;
+      if (there || brk.t > CHANGEOVER.walkMax) endBreak();
+    }
+  }
+  function endBreak() {
+    brk = null;
+    setupServe();
+  }
+  // Space during a changeover: straight back to the next point
+  function skipBreak() {
+    if (g.state !== 'changeover') return false;
+    events.push({ type: 'breakSkipped' });
+    endBreak();
+    return true;
   }
 
   // the statistics of a finished point (before the score moves on); a player within
@@ -762,6 +904,8 @@ export function createGame(options = {}) {
   function start() {
     match = createMatch({ gamesToWin: options.gamesToWin ?? NAMES.gamesToWin, setsToWin: options.setsToWin ?? 1, firstServer: options.firstServer ?? 0 });
     endsNow = 0;
+    sitDue = null; brk = null; ballGames = 0; gamesPlayed = 0;
+    for (const p of players) { p.mood = 0; p.towel = null; }
     events.push({ type: 'matchStart' });
     challenges[0] = challenges[1] = CALLS.challenges;
     for (const p of players) p.stamina = 1;
@@ -852,6 +996,7 @@ export function createGame(options = {}) {
     }
     if (cpu.action === 'serve') { serveFollow(cpu, dt); return; }
     if (diving(cpu)) { diveMove(cpu, dt); return; }
+    if (cpu.towel && g.state === 'pointOver') { towelTrip(cpu, dt); return; }
     const d = ai.think(g, cpuBounceGood);
     if (d.swing && cpu.action === 'ready') startSwing(cpu, d.swing.kind, d.swing);
     const dx = d.x - cpu.x, dz = d.z - cpu.z;
@@ -863,12 +1008,39 @@ export function createGame(options = {}) {
     drive(cpu, dx * f, dz * f, top, dt);
   }
 
+  // to the back corner, a wipe with the towel, then back toward the next point
+  function towelTrip(p, dt) {
+    const T = p.towel;
+    if (p.action !== 'ready' && p.action !== 'walk' && p.action !== 'towel') { p.vx = p.vz = 0; return; } // finishing a stroke
+    if (!T.phase) {
+      T.wait = (T.wait ?? TOWEL.wait) - dt; // a moment for the reaction to the point first
+      if (T.wait > 0) { p.vx = p.vz = 0; return; }
+      T.phase = 'go'; setAction(p, 'walk');
+    }
+    if (T.phase === 'go') {
+      if (walkTo(p, T.x, T.z, dt)) { T.phase = 'wipe'; setAction(p, 'towel'); events.push({ type: 'towel', side: p.side }); }
+    } else if (T.phase === 'wipe') {
+      p.vx = p.vz = 0;
+      T.t += dt;
+      if (T.t >= TOWEL.wipe) { T.phase = 'back'; setAction(p, 'walk'); }
+    } else {
+      const spot = serveSpots()[p.side];
+      if (walkTo(p, spot.x, spot.z, dt)) setAction(p, 'ready');
+    }
+  }
+
   function step(dt, inp) {
     input = inp || NO_INPUT;
     g.time += dt;
     for (const p of players) {
       updateStamina(p, dt);
       if (g.state === 'rally') stats.distance[p.side] += Math.hypot(p.vx, p.vz) * dt;
+    }
+    if (g.state === 'changeover') {
+      for (const p of players) p.actionT += dt;
+      if (input.drive || input.flat || input.slice || input.lob) skipBreak();
+      else stepBreak(dt);
+      return;
     }
     if (g.state === 'review') {
       for (const p of players) drive(p, 0, 0, 0, dt);
@@ -890,7 +1062,7 @@ export function createGame(options = {}) {
     stepCpu(dt);
 
     for (const p of players) {
-      if (p.action === 'ready' || p.action === 'serveReady' || p.action === 'toss') { p.actionT += dt; continue; }
+      if (p.action === 'ready' || p.action === 'serveReady' || p.action === 'toss' || p.action === 'walk' || p.action === 'towel' || p.action === 'sit') { p.actionT += dt; continue; }
       p.actionT += dt;
       if (p.action === 'serve') {
         if (!p.swing.done && p.actionT >= SERVE_ANIM.contact) launchServe(p);
@@ -930,7 +1102,8 @@ export function createGame(options = {}) {
           // games: the deciding set's games (or the only set's); score: the whole match, from the player's side
           const last = match.setScores[match.setScores.length - 1] || [match.games[0], match.games[1]];
           events.push({ type: 'matchOver', winner: match.winner, games: [last[0], last[1]], sets: match.sets.slice(), score: scoreText(match, 0), winnerScore: scoreText(match, match.winner) });
-        } else setupServe();
+        } else if (sitDue) { const k = sitDue; sitDue = null; startBreak(k); }
+        else setupServe();
       }
     }
   }
@@ -963,6 +1136,7 @@ async function boot() {
   world.setRenderer(renderer);
   const { createGraphics, QUALITY, QUALITY_ORDER } = await import('./graphics.js');
   const gfx = createGraphics(renderer, world);
+  if (import.meta.env.DEV) window.__game = () => game;
   if (import.meta.env.DEV) window.__world = world; // for checking the scene from the browser console
   const hud = createHud();
   const input = createInput();
@@ -1371,8 +1545,11 @@ async function boot() {
     const big = e.game || e.rallyHits >= 9;
     const breakOfServe = e.game && e.server === l;
     let we = null, le = null;
+    // momentum shows: a player on a roll pumps the fist more, one on a bad run sags more
+    const up = Math.max(0, game.players[w].mood), down = Math.max(0, -game.players[l].mood);
     if (breakOfServe || e.set) we = 'comeOn';
     else if (big) we = Math.random() < 0.6 ? 'fist' : 'comeOn';
+    else if (Math.random() < up * 0.45) we = up > 0.6 && Math.random() < 0.5 ? 'comeOn' : 'fist';
     else if (erred === -1) we = Math.random() < 0.45 ? 'fist' : null; // a clean winner or an ace
     else we = Math.random() < 0.15 ? 'fist' : null;
     if (erred === l) {
@@ -1382,7 +1559,8 @@ async function boot() {
       const r = Math.random();
       le = r < pThrow ? 'throw' : r < 0.5 ? 'knees' : r < 0.7 ? 'dejected' : null;
     } else if (big) le = Math.random() < 0.5 ? 'dejected' : 'knees';
-    else le = Math.random() < 0.2 ? 'knees' : null;
+    else le = Math.random() < 0.2 + down * 0.4 ? (down > 0.5 && Math.random() < 0.6 ? 'dejected' : 'knees') : null;
+    if (!le && down > 0.6 && Math.random() < 0.5) le = 'dejected';
     clearTimeout(reactTimer);
     // key moments: breaking serve gets a close-up; a long rally gets a slow-motion replay
     const gamesNow = game.match.games[0] + game.match.games[1];
@@ -1583,6 +1761,59 @@ async function boot() {
     ];
   }
 
+  // a changeover: the walk to the benches, both seated either side of the chair, a close-up
+  // of each (the drink, the towel); at a set break, the set's numbers on a card
+  function benchShots(kind) {
+    const G = game.match.games, sets = game.match.setScores;
+    const setNo = sets.length;
+    const score = kind === 'set' ? scoreText(game.match, 0) : `${G[0]}-${G[1]}`;
+    const bench = (side) => ({ x: CHANGEOVER.seatX, z: game.players[side].sign * CHANGEOVER.benchZ });
+    const closeUp = (side, dur, caption) => ({
+      dur, caption, transition: 'cut',
+      camera(t, u) {
+        const b = bench(side), e = easeIO(u), s = game.players[side].sign;
+        return { pos: [b.x + 2.5 - 0.3 * e, 1.15, b.z + s * (1.5 - 0.4 * e)], target: [b.x + 0.1, 0.95, b.z], fov: 36 };
+      },
+    });
+    const shots = [
+      { // following your player off the court
+        dur: 3.6, handheld: 1,
+        camera(t, u) {
+          const p = game.players[0], e = easeIO(u);
+          return { pos: [p.x + 3.2 - 1.0 * e, 1.9, p.z + 3.4], target: [p.x - 1.2, 1.1, p.z - 1.2], fov: 46 };
+        },
+      },
+      { // both benches, the umpire's chair between them
+        dur: 2.8, transition: 'cut',
+        caption: [kind === 'set' && setNo ? `SET ${setNo} TO ${shortName(sets[setNo - 1][0] > sets[setNo - 1][1] ? 0 : 1)}` : 'CHANGE OF ENDS', score, kind === 'set' ? 'SET BREAK' : 'CHANGEOVER'],
+        camera(t, u) { const e = easeIO(u); return { pos: [-3.4 - 0.6 * e, 1.5, 0.6 - 1.2 * e], target: [-8.4, 0.9, 0], fov: 54 }; },
+      },
+      closeUp(0, 2.6, null),
+      closeUp(1, 2.4, null),
+    ];
+    if (kind === 'set') shots.push({ dur: 4.2, card: setCard(Math.max(1, setNo)), transition: 'cut', camera(t, u) { const e = easeIO(u); return { pos: [-3.0, 1.6 + 0.2 * e, -2 + 4 * e], target: [-8.4, 0.9, 0], fov: 50 }; } });
+    return shots;
+  }
+  // between sets: the numbers so far, broadcast style
+  function setCard(setNo) {
+    const S = game.stats, esc = (x) => String(x).replace(/[<>&]/g, '');
+    const firstIn = (i) => S.firstServes[i] - S.firstFaults[i];
+    const pct = (a, b) => (b ? `${Math.round((100 * a) / b)}%` : '-');
+    const rows = [
+      ['1st serve in', pct(firstIn(0), S.firstServes[0]), pct(firstIn(1), S.firstServes[1])],
+      ['Aces', S.aces[0], S.aces[1]],
+      ['Double faults', S.doubleFaults[0], S.doubleFaults[1]],
+      ['Winners', S.winners[0], S.winners[1]],
+      ['Unforced errors', S.unforced[0], S.unforced[1]],
+      ['Net points won', `${S.netWon[0]}/${S.netPlayed[0]}`, `${S.netWon[1]}/${S.netPlayed[1]}`],
+      ['Break points won', `${S.bpWon[0]}/${S.bpChances[0]}`, `${S.bpWon[1]}/${S.bpChances[1]}`],
+    ];
+    const sets = game.match.setScores.map((x) => `${x[0]}-${x[1]}`).join('  ');
+    return `<div class="cc-event">MATCH STATS AFTER SET ${setNo}</div>
+      <div class="sc-head"><span>${esc(me.name)}</span><b>${sets}</b><span>${esc(cpu.name)}</span></div>
+      ${rows.map(([k, a, b]) => `<div class="sc-row"><b>${a}</b><span>${k}</span><b>${b}</b></div>`).join('')}`;
+  }
+
   // Players grunt now and then: often on serves, smashes and big forehands, rarely on touch shots.
   function maybeGrunt(e) {
     const C = AUDIO.gruntChance;
@@ -1766,7 +1997,15 @@ async function boot() {
           audio.call('Let!');
           hud.showMessage('LET', e.serveNumber === 1 ? 'FIRST SERVE' : 'SECOND SERVE', 1.2);
           break;
+        case 'changeover':
+          // the bench cutscene runs alongside the game; skipping it skips the changeover
+          if (!cut.active) cut.play(benchShots(e.kind), { holdGame: false, done: (skipped) => { if (skipped) game.skipBreak(); input.clear(); } });
+          break;
+        case 'breakSkipped':
+          if (cut.active) cut.skip();
+          break;
         case 'matchStart':
+          world.setBallAge(0);
           saidTired = [-1, -1]; streak = { side: -1, n: 0 };
           openPending = true; // the opening, as soon as the voices are ready
           break;
@@ -1810,12 +2049,18 @@ async function boot() {
           if ((e.reason === 'out' || (e.reason === 'doubleFault' && e.serveReason === 'out')) && lastBounce) world.lineCall({ x: lastBounce.x, z: lastBounce.z, kind: 'out' });
           if (!e.match) crowdReact(e);
           commentPoint(e);
+          if (e.roll >= 0) setTimeout(() => hud.showCall(e.roll === 0 ? 'ON A ROLL' : `${shortName(1)} ON A ROLL`), 1200);
+          world.setBallAge(game.ballAge);
+          if (e.newBalls) {
+            // the umpire calls for them; the ball kids bring out a fresh can
+            setTimeout(() => { audio.call('New balls, please.'); hud.showCall('NEW BALLS'); }, 2300);
+          }
           if (e.ends) {
             // the near player hits toward -z: a wind toward -z is behind them
             const w = game.wind;
             let note = '';
             if (w && w.speed >= 0.3) note = Math.abs(w.z) < Math.abs(w.x) * 0.7 ? 'CROSSWIND' : w.z < 0 ? 'WIND BEHIND YOU' : 'INTO THE WIND';
-            setTimeout(() => { if (game.state === 'pointOver') hud.showMessage('CHANGE OF ENDS', note, 1.5); }, 1750);
+            setTimeout(() => { if (game.state === 'pointOver' || game.state === 'changeover') hud.showMessage('CHANGE OF ENDS', note, 1.5); }, 1750);
           }
           break;
         }

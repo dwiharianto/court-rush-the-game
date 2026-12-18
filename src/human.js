@@ -1136,6 +1136,47 @@ const FIDGETS = {
 };
 const FIDGET_NAMES = Object.keys(FIDGETS);
 
+// ---------------------------------------------------------------- the bench
+// A changeover on the bench: settle, a drink from the bottle, the towel over the face,
+// then elbows on the knees until it is time. Returns the prop in the free hand.
+const SEAT_HIP = 0.58; // hip joint height sitting on the bench (seat top 0.49)
+const BENCH = makePose({
+  lHip: 1.45, rHip: 1.45, lKnee: 1.3, rKnee: 1.3, lHipZ: 0.16, rHipZ: 0.16, lAnkle: 0.1, rAnkle: 0.1,
+  torsoX: 0.2, headX: 0.05, lShX: 0.5, rShX: 0.5, lShZ: 0.14, rShZ: 0.14, lElbow: 1.0, rElbow: 1.0,
+});
+function benchPose(p, t) {
+  copyPose(p, BENCH);
+  p.lGrip = 0; p.lThroat = 0; p.rkW = 0;
+  const drink = Math.min(ease((t - 1.0) / 0.5), ease((3.2 - t) / 0.5));
+  const towel = Math.min(ease((t - 3.7) / 0.45), ease((5.8 - t) / 0.45));
+  const lean = ease((t - 5.6) / 0.8);
+  if (drink > 0) {
+    const sip = t > 1.6 && t < 2.7 ? 1 : 0.6;
+    p.lShX += (1.55 * sip + 0.6 * (1 - sip) - p.lShX) * drink; p.lShZ += (0.05 - p.lShZ) * drink; p.lElbow += (2.25 - p.lElbow) * drink;
+    p.headX += (-0.35 * sip - p.headX) * drink; p.torsoX += (0.02 - p.torsoX) * drink;
+  }
+  if (towel > 0) {
+    const rub = Math.sin(t * 7) * 0.12;
+    p.lShX += (1.6 - p.lShX) * towel; p.rShX += (1.55 - p.rShX) * towel;
+    p.lShZ += (0.05 + rub - p.lShZ) * towel; p.rShZ += (0.05 - rub - p.rShZ) * towel;
+    p.lElbow += (2.4 - p.lElbow) * towel; p.rElbow += (2.4 - p.rElbow) * towel;
+    p.headX += (0.35 - p.headX) * towel; p.headY += rub * towel;
+  }
+  if (lean > 0) {
+    p.torsoX += (0.62 - p.torsoX) * lean; p.headX += (-0.2 - p.headX) * lean;
+    p.lShX += (0.95 - p.lShX) * lean; p.rShX += (0.95 - p.rShX) * lean; p.lElbow += (1.55 - p.lElbow) * lean; p.rElbow += (1.55 - p.rElbow) * lean;
+    p.headY += 0.25 * Math.sin(t * 0.7) * lean; // a look up at the court now and then
+  }
+  return drink > 0.3 ? 'bottle' : towel > 0.2 ? 'towel' : null;
+}
+// standing at the back of the court with the towel: a good rub of the face, then the arms
+function towelPose(p, t) {
+  const u = Math.min(ease(t / 0.3), ease((1.6 - t) / 0.3)), rub = Math.sin(t * 8);
+  p.lShX += (1.7 - p.lShX) * u; p.lShZ += (0.1 + 0.15 * rub - p.lShZ) * u; p.lElbow += (2.4 - p.lElbow) * u;
+  p.headX += (0.3 - p.headX) * u; p.headY += 0.15 * rub * u; p.torsoX += (0.15 - p.torsoX) * u;
+  p.lGrip = 0; p.lThroat = 0; p.rkW = 0;
+}
+
 export function createCharacter(options = {}) {
   // a MakeHuman body when one is given (see rig.js), else the code-built figure
   const rig = options.body ? createBodyRig(options.body, options) : createFigure({ racket: true, ...options });
@@ -1174,6 +1215,18 @@ export function createCharacter(options = {}) {
   let fidget = null, fidgetT = 0, fidgetIn = 1.5 + Math.random() * 2;
   const swingVar = [0, 0, 0];
   let serveBallY = 0, serveBounced = -1, onServeBounce = null;
+  // the bench: how far down into the seat, whether the racket is put away, the props in the free hand
+  let seatBlend = 0, seatedNow = false, stowed = false, moodBlend = 0;
+  const benchTmp = makePose();
+  const props = {};
+  if (rig.leftHand) {
+    props.bottle = new THREE.Mesh(new THREE.CylinderGeometry(0.034, 0.034, 0.22, 12), new THREE.MeshStandardMaterial({ color: 0x2b78c4, roughness: 0.35 }));
+    props.bottle.rotation.x = Math.PI / 2;
+    props.towel = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.06, 0.34, 10), new THREE.MeshStandardMaterial({ color: 0xf2f2ee, roughness: 0.95 })); // rolled up in the hand
+    props.towel.rotation.z = Math.PI / 2; // across the palm
+    for (const k in props) { props[k].visible = false; props[k].castShadow = true; rig.leftHand.add(props[k]); }
+  }
+  const showProp = (name) => { for (const k in props) props[k].visible = k === name; };
 
   const L = rig.legs || { thigh: BODY.thigh, shin: BODY.shin, hipX: BODY.hipHalfWidth };
   const feet = [0, 1].map(() => ({ x: 0, z: 0, fx: 0, fz: 0, t: -1, dur: 0.2, h: 0.05, c: 0 }));
@@ -1203,7 +1256,7 @@ export function createCharacter(options = {}) {
       : 1 - clamp((speed - ANIM.plantWalkFrom) / (ANIM.plantWalkTo - ANIM.plantWalkFrom), 0, 1); // captured gaits step on their own
     // turning on the spot: the feet step round with the body instead of staying put and crossing
     const turnFade = 1 - clamp((Math.abs(yawRate) - 1.2) / 1.8, 0, 1);
-    ikW = smooth(ikW, sliding || held || !ANIM.footPlant ? 0 : Math.min(runFade, turnFade), 12, dt);
+    ikW = smooth(ikW, sliding || held || seatedNow || !ANIM.footPlant ? 0 : Math.min(runFade, turnFade), 12, dt);
     if (ikW < 0.05) { feet.forEach((f, i) => { home(s, th, i, width, f); f.t = -1; }); }
     const moving = speed > 0.6;
     const gaitPhase = shuffleBlend > 0.5 ? shufflePhase : phase;
@@ -1280,6 +1333,12 @@ export function createCharacter(options = {}) {
     serveStepBlend = smooth(serveStepBlend, serveStepping ? 1 : 0, 10, dt);
     const acting = s.action && s.action !== 'ready' && CLIPS[s.action] && !serveStepping;
     const sliding = !!s.slide;
+    // walking to the bench, the towel or the next point; sitting on the bench
+    const walking = s.action === 'walk' || (s.action === 'sit' && speed > 0.1) || (s.action === 'ready' && s.towel);
+    const sitting = s.action === 'sit' && speed <= 0.1;
+    seatBlend = smooth(seatBlend, sitting ? 1 : 0, sitting ? 4.5 : 7, dt);
+    if (!sitting && seatBlend < 0.02) seatBlend = 0;
+    seatedNow = seatBlend > 0.05;
     if (s.action !== 'serveReady' || s.action !== prevAction || serveStepping) serveStill = 0;
     else serveStill += dt;
 
@@ -1292,7 +1351,7 @@ export function createCharacter(options = {}) {
 
     // a slow sideways move is a side shuffle facing the net; faster ones turn and run
     const lateral = speed > 0.3 ? Math.abs(side) / speed : 0;
-    const wantShuffle = !sliding && !acting && s.action !== 'serveReady' && speed > 0.3 && speed < ANIM.shuffleMax && lateral > 0.7 ? 1 : 0;
+    const wantShuffle = !sliding && !acting && !walking && s.action !== 'serveReady' && speed > 0.3 && speed < ANIM.shuffleMax && lateral > 0.7 ? 1 : 0;
     shuffleBlend = smooth(shuffleBlend, wantShuffle, 7, dt);
 
     // a slide locks its direction when it starts
@@ -1307,7 +1366,7 @@ export function createCharacter(options = {}) {
     // facing the net; a real chase backwards turns around and runs, over the
     // shoulder on the side the ball is going, and turns back to face the net to hit.
     let yawTarget = 0, dir = 1;
-    const backwards = fwd < 0 && Math.abs(side) < ANIM.backpedalRatio * -fwd;
+    const backwards = !walking && fwd < 0 && Math.abs(side) < ANIM.backpedalRatio * -fwd;
     if (acting || speed < ANIM.turnedRunEnd) turnedRun = false;
     else if (backwards && speed > ANIM.backpedalMaxSpeed) turnedRun = true;
     if (speed > 0.4 && !acting && !sliding && wantShuffle === 0) {
@@ -1318,6 +1377,12 @@ export function createCharacter(options = {}) {
         if (yawTarget - yaw > Math.PI) yawTarget -= 2 * Math.PI;
         else if (yaw - yawTarget > Math.PI) yawTarget += 2 * Math.PI;
       }
+    }
+    if (seatedNow || sitting) {
+      // on the bench, facing out across the court (world +x)
+      yawTarget = Math.atan2(cf, sf);
+      if (yawTarget - yaw > Math.PI) yawTarget -= 2 * Math.PI;
+      else if (yaw - yawTarget > Math.PI) yawTarget += 2 * Math.PI;
     }
     const rate = acting ? ANIM.turnRate * 1.9 : sliding ? ANIM.turnRate * 1.6 : ANIM.turnRate;
     const yawBefore = yaw;
@@ -1423,7 +1488,7 @@ export function createCharacter(options = {}) {
     shuffle.lift = 0.035 * Math.abs(Math.sin(shufflePhase * 2));
 
     blendPose(loco, idle, run, runBlend);
-    if (s.action === 'serveReady') {
+    if (s.action === 'serveReady' || walking) {
       // walking to a serving spot: the free hand carries the ball, the racket hangs by the side
       loco.lGrip = 0; loco.lThroat = 0;
       loco.rShX = 0.12 + 0.12 * Math.sin(phase); loco.rShZ = 0.12; loco.rElbow = 0.35; loco.rkW = 0;
@@ -1510,7 +1575,29 @@ export function createCharacter(options = {}) {
     if (thrown) stepThrown(dt);
 
     // habits between points, when standing still and not reacting
-    const calm = !acting && !emote && !held && speed < 0.25 && restBlend < 0.2 && prepBlend < 0.05;
+    // on the bench: down into the seat, the racket put away, the bottle and the towel
+    if (seatBlend > 0.001) {
+      const prop = benchPose(benchTmp, s.actionT);
+      blendPose(out, out, benchTmp, seatBlend);
+      showProp(seatBlend > 0.6 ? prop : null);
+    } else if (s.action === 'towel') {
+      towelPose(out, s.actionT);
+      showProp(s.actionT > 0.2 && s.actionT < 1.45 ? 'towel' : null);
+    } else showProp(null);
+    const stow = seatBlend > 0.5;
+    if (stow !== stowed && rig.racket && !thrown) { rig.racket.visible = !stow; stowed = stow; }
+    // momentum between points: head and shoulders drop on a bad run, chest up on a good one
+    const mood = s.mood || 0;
+    moodBlend = smooth(moodBlend, !acting && seatBlend < 0.3 && speed < 1.5 ? mood : 0, 2, dt);
+    if (moodBlend < -0.2) {
+      const d = clamp((-moodBlend - 0.2) / 0.6, 0, 1);
+      out.headX += 0.3 * d; out.torsoX += 0.07 * d; out.lShZ -= 0.05 * d; out.rShZ -= 0.05 * d;
+    } else if (moodBlend > 0.3) {
+      const u = clamp((moodBlend - 0.3) / 0.5, 0, 1);
+      out.headX -= 0.08 * u; out.torsoX -= 0.04 * u;
+    }
+
+    const calm = !acting && !emote && !held && seatBlend < 0.05 && s.action !== 'towel' && !walking && speed < 0.25 && restBlend < 0.2 && prepBlend < 0.05;
     if (fidget) {
       fidgetT += dt;
       const F = FIDGETS[fidget];
@@ -1568,7 +1655,16 @@ export function createCharacter(options = {}) {
       out[key] = x;
     }
     copyPose(last, out);
-    rig.setPose(out);
+    if (seatBlend > 0.001) {
+      // seated: the hips come down onto the bench instead of standing on the feet
+      const lg = rig.legs || {};
+      const drop = Math.max(legDropOf(out.lHip, out.lHipZ, out.lKnee), legDropOf(out.rHip, out.rHipZ, out.rKnee));
+      const standHip = lg.neutralHip !== undefined ? drop + lg.ankle + (lg.hipJoint - lg.neutralHip) : drop + 0.08;
+      const u = ease(seatBlend);
+      out.hipY = standHip + (SEAT_HIP - standHip) * u;
+      out.lift = 0;
+      rig.setPose(out, { plant: false });
+    } else rig.setPose(out);
     rig.object3d.position.set(s.x, 0, s.z);
     rig.object3d.rotation.y = s.facing + yaw;
     if (out.rkW > 0.01 && rig.aimRacket) {

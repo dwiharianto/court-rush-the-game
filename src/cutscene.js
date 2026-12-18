@@ -53,7 +53,7 @@ export function createCutscenes(doc, scene) {
     showShot(s, first);
     if (s.start) s.start();
   }
-  function finish() {
+  function finish(skipped = false) {
     if (!shots) return;
     const s = shots[i];
     if (s && s.end) s.end();
@@ -67,7 +67,7 @@ export function createCutscenes(doc, scene) {
     setTimeout(() => { if (!shots) { el.classList.add('hidden'); el.classList.remove('out'); } }, 380);
     const done = onDone;
     onDone = null;
-    if (done) done();
+    if (done) done(skipped);
   }
 
   // skip: keys and clicks, ahead of the game's own controls
@@ -75,9 +75,9 @@ export function createCutscenes(doc, scene) {
     if (!shots || !['Space', 'Enter', 'Escape'].includes(e.code)) return;
     e.preventDefault();
     e.stopImmediatePropagation();
-    finish();
+    finish(true);
   }, true);
-  el.addEventListener('click', () => finish());
+  el.addEventListener('click', () => finish(true));
 
   // ---------------------------------------------------------------- trophy and confetti
   const gold = new THREE.MeshStandardMaterial({ color: 0xd9b44a, metalness: 1, roughness: 0.22 });
