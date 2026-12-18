@@ -11,7 +11,7 @@ import { createCutscenes } from './cutscene.js';
 import { themeForEvent, DEFAULT_THEME } from './themes.js';
 import { Vector3 } from 'three';
 
-const NO_INPUT = { x: 0, y: 0, drive: false, flat: false, slice: false, lob: false, challenge: false };
+const NO_INPUT = { x: 0, y: 0, drive: false, flat: false, slice: false, lob: false, challenge: false, sprint: false };
 const TOSS_VY = Math.sqrt(2 * BALL.gravity * (SERVE.tossApex - SERVE.tossY0));
 const TOSS_APEX_T = TOSS_VY / BALL.gravity; // ideal moment for the second press
 
@@ -194,7 +194,7 @@ export function createGame(options = {}) {
     // sweat soaks into the shirt through the match (cosmetic: it never affects play)
     p.sweat = Math.min(STAMINA.sweatMax, p.sweat + (STAMINA.sweatBase + STAMINA.sweatRun * v * v) * p.fitness * dt);
     if (v < 0.2) rest(p, STAMINA.restRally * dt);
-    else tire(p, STAMINA.run * v * v * dt);
+    else tire(p, STAMINA.run * v * v * (p.sprinting ? 1 + STAMINA.sprint : 1) * dt);
   }
 
   function startSlide(p) {
@@ -976,7 +976,9 @@ export function createGame(options = {}) {
     }
     if (human.charge) human.charge.hand = (ball.x - human.x) * human.right >= 0 ? 1 : -1;
     if (g.state === 'menu' || g.state === 'matchOver') { drive(human, 0, 0, 0, dt); return; }
-    drive(human, input.x, -input.y, topSpeed(human), dt);
+    // a jog unless sprinting: flat out is quicker but costs more stamina
+    human.sprinting = !!input.sprint && g.state === 'rally';
+    drive(human, input.x, -input.y, topSpeed(human) * (human.sprinting || g.state !== 'rally' ? 1 : PLAYER.jog), dt);
   }
 
   function stepCpu(dt) {
@@ -2118,7 +2120,7 @@ async function boot() {
   window.addEventListener('resize', resize);
   resize();
 
-  const frameInput = { x: 0, y: 0, drive: false, flat: false, slice: false, lob: false, challenge: false, held: null };
+  const frameInput = { x: 0, y: 0, drive: false, flat: false, slice: false, lob: false, challenge: false, sprint: false, held: null };
   let last = performance.now();
   let acc = 0;
   let dustClock = 0;
@@ -2190,6 +2192,7 @@ async function boot() {
     const m = input.move();
     frameInput.x = m.x;
     frameInput.y = m.y;
+    frameInput.sprint = input.sprint();
     let first = true;
     if (acc >= BALL.fixedDt) snapshot();
     while (acc >= BALL.fixedDt) {

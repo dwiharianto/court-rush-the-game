@@ -52,16 +52,16 @@ function meetPoint(ball) {
 export function createBot(profile, rng) {
   const P = typeof profile === 'string' ? PROFILES[profile] : profile;
   const gauss = () => (rng() + rng() + rng() - 1.5) * 2;
-  const inp = { x: 0, y: 0, drive: false, flat: false, slice: false, lob: false };
+  const inp = { x: 0, y: 0, drive: false, flat: false, slice: false, lob: false, sprint: false };
   let seenHit = -1, reactAt = 0, meet = null, stand = 0;
   let timingError = 0, aimX = 0, aimY = 0, serveAt = 0, serveAim = 0;
   // test hooks: force the next serve timing error (seconds), or never swing
   // serveKey and shotKey: the button it serves and hits with ('drive', 'flat', 'slice', 'lob')
-  const bot = { forceServeError: null, passive: false, serveKey: 'drive', shotKey: 'drive', think };
+  const bot = { forceServeError: null, passive: false, serveKey: 'drive', shotKey: 'drive', sprintFrom: 1.6, think };
 
   function think(g) {
     const h = g.players[0], cpu = g.players[1], b = g.ball;
-    inp.x = 0; inp.y = 0; inp.drive = false; inp.flat = false; inp.slice = false; inp.lob = false;
+    inp.x = 0; inp.y = 0; inp.drive = false; inp.flat = false; inp.slice = false; inp.lob = false; inp.sprint = false;
     const serving = g.match.server === 0;
 
     if (g.state === 'serveReady') {
@@ -100,6 +100,8 @@ export function createBot(profile, rng) {
         if (meet) {
           inp.x = clamp((stand - h.x) * 4, -1, 1);
           inp.y = clamp((h.z - (meet.z + CONTACT.front)) * 4, -1, 1);
+          // sprints to a ball far away (bot.sprintFrom metres), jogs to a near one
+          inp.sprint = Math.hypot(stand - h.x, meet.z + CONTACT.front - h.z) > bot.sprintFrom;
         }
       }
       if (h.action === 'ready' && !bot.passive && !(b.isServe && b.bounces === 0)) {

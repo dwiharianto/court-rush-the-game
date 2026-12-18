@@ -93,7 +93,7 @@ Customise player, on the start screen, opens a panel with a close-up of your pla
 
 ## Controls
 
-- Move: arrows or WASD. The direction held at contact aims the shot.
+- Move: arrows or WASD. The direction held at contact aims the shot. Ordinary running is a jog at 84% of top speed; hold Shift to sprint flat out, which uses stamina about 70% faster (on touch, push the stick right out to its rim). Save the sprint for the wide and short balls.
 - Space: drive (an overhead smash on a high ball). J: flat drive. K: slice. L: lob.
 - Flat drive: hit through the ball with little spin. It is about 13% faster, crosses lower over the net and skids on through the bounce, but with nothing pulling it down it carries more risk of going long, wide or into the tape (less when perfectly timed). The CPU flattens out some of its attacking balls too.
 - Serve types: Space is the all-round serve (more topspin on a second serve). J is a big flat serve, the fastest and most aces but the most faults. K is a slice that curves away toward the sideline with real sidespin and stays low after the bounce. L is a kick: a high, safe arc over the net and a bounce that climbs above the shoulder. The CPU mixes them too, and kicks most second serves.

@@ -139,7 +139,8 @@ export const BODY = {
 };
 
 export const PLAYER = {
-  speed: 6.2, // near player top speed, m/s
+  speed: 6.2, // near player top speed (sprinting), m/s
+  jog: 0.84, // ordinary running, of the top speed; Shift (or the stick pushed right out) sprints
   // movement physics (m/s^2): first step, speeding up (fading near top speed), braking, turning grip
   accelStart: 20,
   accelRun: 18,
@@ -341,6 +342,7 @@ export const CALLS = {
 // Below `tiredFrom` a player gets gradually slower, weaker and less accurate.
 export const STAMINA = {
   run: 0.028, // per second at top speed (scales with the square of speed)
+  sprint: 0.7, // sprinting uses this much more on top
   slide: 0.02, dive: 0.07, hit: 0.004, power: 0.008, serve: 0.008, // per action
   restRally: 0.015, // per second when nearly still in a rally
   restPause: 0.036, // per second between points

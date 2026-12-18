@@ -1,12 +1,14 @@
 // Keyboard and touch input.
 // move(): { x, y } with x right and y toward the net, length at most 1.
 // consume(action): true once per press of 'drive' | 'flat' | 'slice' | 'lob' | 'challenge'.
+// sprint(): Shift held, or the touch stick pushed right out to its rim.
 
 const MOVE_KEYS = {
   ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right',
   ArrowUp: 'up', KeyW: 'up', ArrowDown: 'down', KeyS: 'down',
 };
-const ACTION_KEYS = { Space: 'drive', KeyJ: 'flat', KeyK: 'slice', KeyL: 'lob', KeyC: 'challenge' };
+const ACTION_KEYS = { Space: 'drive', KeyJ: 'flat', KeyK: 'slice', KeyL: 'lob', KeyC: 'challenge', ShiftLeft: 'sprint', ShiftRight: 'sprint' };
+const STICK_SPRINT = 0.97; // the stick this far out (of its radius) sprints
 const STICK_DEADZONE = 0.18;
 
 export function isTouchDevice() {
@@ -16,7 +18,7 @@ export function isTouchDevice() {
 export function createInput(target = window, doc = document) {
   const held = { left: false, right: false, up: false, down: false };
   const pressed = { drive: false, flat: false, slice: false, lob: false, challenge: false };
-  const holding = { drive: false, flat: false, slice: false, lob: false }; // shot keys held down (power)
+  const holding = { drive: false, flat: false, slice: false, lob: false, sprint: false }; // keys held down (power, sprint)
   const stick = { active: false, id: -1, x: 0, y: 0 };
   const out = { x: 0, y: 0 };
 
@@ -33,7 +35,7 @@ export function createInput(target = window, doc = document) {
   });
   target.addEventListener('blur', () => {
     held.left = held.right = held.up = held.down = false;
-    holding.drive = holding.flat = holding.slice = holding.lob = false;
+    holding.drive = holding.flat = holding.slice = holding.lob = holding.sprint = false;
     stick.active = false;
     stick.x = stick.y = 0;
   });
@@ -101,6 +103,7 @@ export function createInput(target = window, doc = document) {
       out.x = x; out.y = y;
       return out;
     },
+    sprint() { return holding.sprint || (stick.active && Math.hypot(stick.x, stick.y) >= STICK_SPRINT); },
     // shot keys currently held down
     held() { return holding; },
     consume(action) {

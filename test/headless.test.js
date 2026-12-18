@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createGame } from '../src/main.js';
-import { BALL, CALLS, COURT, FLAT, SHOT, SPIN, SWING, SURFACES, netHeightAt } from '../src/config.js';
+import { BALL, CALLS, COURT, FLAT, PLAYER, SHOT, SPIN, SWING, SURFACES, netHeightAt } from '../src/config.js';
 import { createBall, stepBall, planShot, predictAtPlane, copyBall, lowerOverNet } from '../src/ball.js';
 import { createMatch, awardPoint, fault, pointLabels, serveFromRight, inSingles, inServiceBox, stakes, scoreText, simulatedScore } from '../src/rules.js';
 import { createBot, playPoints, seededRng } from './bot.js';
@@ -286,6 +286,7 @@ function serveSample(key, n, serveError = null, profile = 'solid') {
   const out = [];
   let cur = null;
   for (let i = 0; i < 120 * 3000 && out.length < n; i++) {
+    if (g.state === 'matchOver') g.start(); // keep serving: one match may be too short
     g.step(BALL.fixedDt, bot.think(g));
     const b = g.ball;
     if (cur && !cur.done) {
@@ -1208,4 +1209,26 @@ test('after a long rally the CPU may walk back for its towel, and is in place fo
     g.events.length = 0;
   }
   assert.ok(towels >= 1 && wiped && readyAfter >= 1, `towel trips: ${towels}`);
+});
+
+test('running: an ordinary jog, a sprint with Shift that is quicker and tires more', () => {
+  const run = (sprint) => {
+    const g = createGame({ rng: seededRng(1) });
+    g.start();
+    // put the point in play and keep the ball out of the way: just a run across the court
+    g.state = 'rally';
+    g.ball.inPlay = false; g.ball.visible = false;
+    const p = g.players[0];
+    p.x = -4; p.z = 12; p.stamina = 1; p.action = 'ready';
+    let top = 0;
+    for (let i = 0; i < 120 * 1.3; i++) {
+      g.step(BALL.fixedDt, { x: 1, y: 0, drive: false, flat: false, slice: false, lob: false, challenge: false, sprint });
+      top = Math.max(top, Math.hypot(p.vx, p.vz));
+    }
+    return { top, used: 1 - p.stamina };
+  };
+  const jog = run(false), sprint = run(true);
+  assert.ok(Math.abs(sprint.top - PLAYER.speed) < 0.15, `sprint top ${sprint.top}`);
+  assert.ok(Math.abs(jog.top - PLAYER.speed * PLAYER.jog) < 0.15, `jog top ${jog.top}`);
+  assert.ok(sprint.used > jog.used * 1.8, `sprinting tires more: ${sprint.used} vs ${jog.used}`);
 });
