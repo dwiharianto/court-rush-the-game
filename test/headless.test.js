@@ -14,10 +14,11 @@ import { cleanName, sanitize, cpuOpponent, randomProfile, CPU_NAMES, PALETTE, DE
 // Written separately from rules.js so the game is checked against a second implementation.
 // An independent scorer for one set to 6 with a tiebreak to 7 at 6-6.
 function mirror(firstServer = 0) {
-  return { p: [0, 0], g: [0, 0], server: firstServer, serveNumber: 1, over: false, winner: -1, tb: false, tbFirst: -1 };
+  return { p: [0, 0], g: [0, 0], server: firstServer, serveNumber: 1, over: false, winner: -1, tb: false, tbFirst: -1, ends: false };
 }
 function mirrorPoint(m, w) {
   m.serveNumber = 1;
+  m.ends = false;
   m.p[w]++;
   const lead = m.p[w] - m.p[1 - w];
   if (m.tb) {
@@ -28,6 +29,7 @@ function mirrorPoint(m, w) {
       return true;
     }
     if ((m.p[0] + m.p[1]) % 2 === 1) m.server = 1 - m.server;
+    if ((m.p[0] + m.p[1]) % 6 === 0) m.ends = true;
     return false;
   }
   if (m.p[w] >= 4 && lead >= 2) {
@@ -35,7 +37,10 @@ function mirrorPoint(m, w) {
     m.p = [0, 0];
     m.server = 1 - m.server;
     if (m.g[w] >= 6 && m.g[w] - m.g[1 - w] >= 2) { m.over = true; m.winner = w; m.g = [0, 0]; }
-    else if (m.g[0] === 6 && m.g[1] === 6) { m.tb = true; m.tbFirst = m.server; }
+    else {
+      m.ends = (m.g[0] + m.g[1]) % 2 === 1;
+      if (m.g[0] === 6 && m.g[1] === 6) { m.tb = true; m.tbFirst = m.server; }
+    }
     return true;
   }
   return false;
@@ -123,6 +128,40 @@ test('best of 3 sets: a set each goes to a third, the tiebreak receiver serves n
   for (let i = 0; i < 5; i++) awardPoint(s, 0);
   assert.equal(s.over, true);
   assert.equal(scoreText(s, 0), '4-3(0)');
+});
+
+test('players change ends after odd games, every 6 tiebreak points and after an odd set', () => {
+  const m = createMatch({ setsToWin: 2 });
+  const game = (w) => { let r; for (let i = 0; i < 4; i++) r = awardPoint(m, w); return r; };
+  const seen = [];
+  for (let i = 0; i < 6; i++) { game(0); game(1); seen.push(m.ends); } // to 6-6
+  assert.deepEqual(seen, [1, 0, 1, 0, 1, 0], 'odd games change ends, even games do not');
+  const flags = [];
+  for (let i = 0; i < 12; i++) flags.push(awardPoint(m, i % 2).ends);
+  assert.deepEqual(flags.map((f, i) => (f ? i + 1 : 0)).filter(Boolean), [6, 12], 'every 6 points in a tiebreak');
+  const before = m.ends;
+  awardPoint(m, 0);
+  const r = awardPoint(m, 0); // 8-6: a 13-game set
+  assert.equal(r.set && r.ends, true, 'ends change after a tiebreak set');
+  assert.equal(m.ends, 1 - before);
+  // 6-0 is an even set: no change before the next set
+  const e = createMatch({ setsToWin: 2 });
+  let last;
+  for (let i = 0; i < 6; i++) for (let k = 0; k < 4; k++) last = awardPoint(e, 0);
+  assert.equal(last.set, true);
+  assert.equal(last.ends, false);
+  assert.equal(e.ends, 1, 'three changes in a 6-0 set');
+});
+
+test('the wind turns round with the players at a change of ends', () => {
+  let w0 = null, flipped = null;
+  playPoints(createGame, { difficulty: 'normal', profile: 'solid', points: 40, seed: 4, venue: 'club', onEvent(e, g) {
+    if (!w0) w0 = { ...g.wind };
+    if (e.type === 'point' && e.ends && flipped === null) flipped = { x: g.wind.x, z: g.wind.z };
+  } });
+  assert.ok(w0.speed > 0);
+  assert.ok(flipped, 'ends changed');
+  assert.ok(flipped.x * w0.x < 0 || flipped.z * w0.z < 0, 'the wind now blows the other way');
 });
 
 test('simulated scores are plausible', () => {
@@ -621,6 +660,7 @@ test('several hundred points of play keep the rules and score consistent', () =>
             assert.equal(g.match.over, m.over, `${where()}: set end`);
             assert.equal(g.match.tiebreak, m.tb, `${where()}: tiebreak`);
             assert.equal(e.set, m.over);
+            assert.equal(!!e.ends, m.ends, `${where()}: change of ends`);
             lastHit = null;
             firstBounce = null;
             break;

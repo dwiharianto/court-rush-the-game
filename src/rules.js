@@ -68,6 +68,7 @@ export function createMatch({ gamesToWin = 6, setsToWin = 1, firstServer = 0 } =
     tbFirst: -1, // who served the tiebreak's first point
     server: firstServer,
     serveNumber: 1, // 1 or 2
+    ends: 0, // 1 while the players are at the other ends from where they started
     over: false,
     winner: -1,
   };
@@ -104,10 +105,18 @@ function winSet(m, side, result, tbLoser = null) {
   }
 }
 
-// Award a point. Returns { game, set, match, tiebreak, gameWinner } flags for what it
-// completed, and whether a tiebreak has just begun.
+// Players change ends after the first game of a set and every two games after it (the
+// odd games), after a set whose games add up to an odd number (a tiebreak set does),
+// and in a tiebreak after every six points.
+function changeEnds(m, result) {
+  result.ends = true;
+  m.ends = 1 - m.ends;
+}
+
+// Award a point. Returns { game, set, match, tiebreak, ends, gameWinner } flags for what
+// it completed, whether a tiebreak has just begun and whether the players change ends.
 export function awardPoint(m, side) {
-  const result = { game: false, set: false, match: false, tiebreak: false, gameWinner: -1 };
+  const result = { game: false, set: false, match: false, tiebreak: false, ends: false, gameWinner: -1 };
   if (m.over) return result;
   m.serveNumber = 1;
   m.points[side]++;
@@ -118,7 +127,11 @@ export function awardPoint(m, side) {
       result.gameWinner = side;
       m.games[side]++;
       winSet(m, side, result, b);
-    } else if ((a + b) % 2 === 1) m.server = 1 - m.server; // after the first point, then every two
+      if (!m.over) changeEnds(m, result);
+    } else {
+      if ((a + b) % 2 === 1) m.server = 1 - m.server; // after the first point, then every two
+      if ((a + b) % 6 === 0) changeEnds(m, result);
+    }
     return result;
   }
   if (a >= 4 && a - b >= 2) {
@@ -128,11 +141,16 @@ export function awardPoint(m, side) {
     m.points[0] = m.points[1] = 0;
     m.server = 1 - m.server;
     const g = m.games[side], o = m.games[1 - side];
-    if (g >= m.gamesToWin && g - o >= 2) winSet(m, side, result);
-    else if (g === m.gamesToWin && o === m.gamesToWin) {
-      m.tiebreak = true;
-      m.tbFirst = m.server;
-      result.tiebreak = true;
+    if (g >= m.gamesToWin && g - o >= 2) {
+      winSet(m, side, result);
+      if (!m.over && (g + o) % 2 === 1) changeEnds(m, result);
+    } else {
+      if ((g + o) % 2 === 1) changeEnds(m, result);
+      if (g === m.gamesToWin && o === m.gamesToWin) {
+        m.tiebreak = true;
+        m.tbFirst = m.server;
+        result.tiebreak = true;
+      }
     }
   }
   return result;

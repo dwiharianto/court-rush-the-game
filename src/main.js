@@ -50,10 +50,13 @@ export function createGame(options = {}) {
   const windBase = windSet ? windSet.min + rng() * (windSet.max - windSet.min) : 0;
   const windDir = rng() * Math.PI * 2;
   const wind = { x: 0, z: 0, speed: 0 };
+  let endsNow = 0; // the match's ends (rules.js), for the wind
   function setWind() {
     if (!windSet) return;
     const sp = windBase * (1 + WIND.drift * (rng() * 2 - 1));
-    wind.speed = sp; wind.x = Math.sin(windDir) * sp; wind.z = Math.cos(windDir) * sp;
+    // after a change of ends the same wind blows the other way relative to the players
+    const flip = endsNow ? -1 : 1;
+    wind.speed = sp; wind.x = flip * Math.sin(windDir) * sp; wind.z = flip * Math.cos(windDir) * sp;
     ball.windX = wind.x; ball.windZ = wind.z;
   }
   setWind();
@@ -563,13 +566,18 @@ export function createGame(options = {}) {
     const server = match.server;
     countPoint(winner, reason, server);
     const result = awardPoint(match, winner);
-    if (result.game) for (const p of players) rest(p, STAMINA.changeover);
+    if (result.game) {
+      const r = result.set ? STAMINA.setBreak : result.ends ? STAMINA.changeover : STAMINA.gameRest;
+      for (const p of players) rest(p, r);
+    }
+    if (endsNow !== match.ends) { wind.x = -wind.x; wind.z = -wind.z; }
+    endsNow = match.ends;
     g.state = 'pointOver';
-    g.timer = match.over ? RALLY.matchOverDelay : RALLY.pointDelay;
+    g.timer = match.over ? RALLY.matchOverDelay : result.set ? RALLY.setBreakDelay : result.ends ? RALLY.changeoverDelay : RALLY.pointDelay;
     afterPause = match.over ? 'matchOver' : 'serve';
     events.push({
       type: 'point', winner, reason, serveReason, server, hitter: ball.lastHitter, rallyHits: g.rallyHits,
-      game: result.game, set: result.set, match: result.match, tiebreak: result.tiebreak,
+      game: result.game, set: result.set, match: result.match, tiebreak: result.tiebreak, ends: result.ends,
     });
   }
 
@@ -730,6 +738,7 @@ export function createGame(options = {}) {
   // ------------------------------------------------------------ step
   function start() {
     match = createMatch({ gamesToWin: options.gamesToWin ?? NAMES.gamesToWin, setsToWin: options.setsToWin ?? 1, firstServer: options.firstServer ?? 0 });
+    endsNow = 0;
     events.push({ type: 'matchStart' });
     challenges[0] = challenges[1] = CALLS.challenges;
     for (const p of players) p.stamina = 1;
@@ -1753,6 +1762,13 @@ async function boot() {
           if ((e.reason === 'out' || (e.reason === 'doubleFault' && e.serveReason === 'out')) && lastBounce) world.lineCall({ x: lastBounce.x, z: lastBounce.z, kind: 'out' });
           if (!e.match) crowdReact(e);
           commentPoint(e);
+          if (e.ends) {
+            // the near player hits toward -z: a wind toward -z is behind them
+            const w = game.wind;
+            let note = '';
+            if (w && w.speed >= 0.3) note = Math.abs(w.z) < Math.abs(w.x) * 0.7 ? 'CROSSWIND' : w.z < 0 ? 'WIND BEHIND YOU' : 'INTO THE WIND';
+            setTimeout(() => { if (game.state === 'pointOver') hud.showMessage('CHANGE OF ENDS', note, 1.5); }, 1750);
+          }
           break;
         }
         case 'matchOver': {

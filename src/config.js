@@ -344,7 +344,9 @@ export const STAMINA = {
   slide: 0.02, dive: 0.07, hit: 0.004, power: 0.008, serve: 0.008, // per action
   restRally: 0.015, // per second when nearly still in a rally
   restPause: 0.036, // per second between points
-  changeover: 0.12, // after each game
+  changeover: 0.16, // sitting down at a change of ends
+  gameRest: 0.04, // the shorter break after a game with no change of ends
+  setBreak: 0.24, // the break between sets
   tiredFrom: 0.6,
   // at 0 stamina: top speed, acceleration and shot speed lost; aim error in metres
   speedLoss: 0.12, accelLoss: 0.25, shotLoss: 0.08, scatter: 0.9,
@@ -515,6 +517,8 @@ export const SERVE = {
 
 export const RALLY = {
   pointDelay: 1.9, // pause after a point
+  changeoverDelay: 3.4, // after a point that changes ends
+  setBreakDelay: 4.4, // after a point that ends a set
   matchOverDelay: 2.6,
   outX: 12, // ball leaving this box ends the point
   outZ: 20,
