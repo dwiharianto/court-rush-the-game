@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { COURT, ARENA, CLUB, WALLS, CAMERA, RENDER, LIGHT, COLORS, NAMES, BALL, SURFACES, DEFAULT_SURFACE, netHeightAt } from './config.js';
 import { createBallKids } from './ballkids.js';
 import { DEFAULT_THEME, LIGHTS } from './themes.js';
-import { createFigure, POSES, makePose } from './human.js';
+import { createFigure, compactFigure, POSES, makePose } from './human.js';
 import { canvasTexture, makeRng, noiseTexture, boardTexture, box, grassFloorTexture, surfaceNormalMap } from './gfx.js';
 import { buildClub } from './club.js';
 import { buildCrowd, bakeCrowd } from './crowd.js';
@@ -55,7 +55,7 @@ const WEAR = {
   width: 20, length: 36, px: [512, 1024], // metres covered, canvas size
   step: 0.32, // metres moved between footfall stamps
   serveEvery: 0.9, // seconds between stamps while a server stands at the baseline
-  refresh: 0.5, // seconds between texture uploads
+  refresh: 1.0, // seconds between texture uploads (each one re-sends the whole layer)
   clay: { foot: '125,50,30', footA: 0.03, footR: 0.32, mark: '80,30,16', markA: 0.6, plant: null, opacity: 0.85 },
   grass: { foot: '150,128,82', footA: 0.03, footR: 0.42, mark: null, plant: '120,100,60', opacity: 0.8 },
   hard: { foot: '30,32,38', footA: 0.008, footR: 0.3, mark: null, plant: '18,18,22', opacity: 0.7 },
@@ -526,7 +526,7 @@ function buildDressing(scene) {
     fig.object3d.position.set(x, y, z);
     fig.object3d.rotation.y = ry;
     scene.add(fig.object3d);
-    return fig;
+    return compactFigure(fig);
   };
   const faceRight = Math.PI / 2; // local +z turned toward +x
   const faceLeft = -Math.PI / 2;

@@ -28,6 +28,7 @@
 //                    the court, instead of by the feet (dives, lying, kneeling)
 //   hipY             explicit hip height, used when plant is false (seated)
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { BODY, ANIM, SERVE_ANIM, SWING, SERVE as SERVE_CFG, DIVE as DIVE_CFG } from './config.js';
 import { createBodyRig } from './rig.js';
 import { tiredness } from './rules.js';
@@ -312,6 +313,60 @@ function buildHair(head, hr, o, mat, ball) {
     band.position.set(0, hr + 0.045, 0.004);
     head.add(band);
   }
+}
+
+// Draw a figure in one go. A figure is built from about forty small meshes (each its
+// own draw call, twice over with shadows); this merges the plain opaque ones into a
+// single skinned mesh (two if some parts are double-sided), each part bound rigidly
+// to the joint it hangs from, coloured per vertex. setPose still moves the joints, so
+// it animates exactly as before. Parts with textures or transparency stay as they are.
+export function compactFigure(fig) {
+  const root = fig.object3d;
+  root.updateMatrixWorld(true);
+  const rootInv = new THREE.Matrix4().copy(root.matrixWorld).invert();
+  const toRoot = new THREE.Matrix4();
+  const bones = [], boneIndex = new Map();
+  const parts = { front: [], double: [] };
+  const merged = [];
+  root.traverse((o) => {
+    if (!o.isMesh || o.isSkinnedMesh || !o.visible) return;
+    const m = o.material;
+    if (!m || !m.isMeshStandardMaterial || m.transparent || m.map || m.metalness > 0.3) return;
+    const joint = o.parent;
+    if (!boneIndex.has(joint)) { boneIndex.set(joint, bones.length); bones.push(joint); }
+    const g = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone();
+    for (const k of Object.keys(g.attributes)) if (k !== 'position' && k !== 'normal') g.deleteAttribute(k);
+    g.clearGroups();
+    g.applyMatrix4(toRoot.multiplyMatrices(rootInv, o.matrixWorld));
+    const n = g.attributes.position.count, bi = boneIndex.get(joint);
+    const color = new Float32Array(n * 3), si = new Uint16Array(n * 4), sw = new Float32Array(n * 4);
+    for (let i = 0; i < n; i++) {
+      color[i * 3] = m.color.r; color[i * 3 + 1] = m.color.g; color[i * 3 + 2] = m.color.b;
+      si[i * 4] = bi; sw[i * 4] = 1;
+    }
+    g.setAttribute('color', new THREE.BufferAttribute(color, 3));
+    g.setAttribute('skinIndex', new THREE.BufferAttribute(si, 4));
+    g.setAttribute('skinWeight', new THREE.BufferAttribute(sw, 4));
+    parts[m.side === THREE.DoubleSide ? 'double' : 'front'].push(g);
+    merged.push(o);
+  });
+  if (!merged.length) return fig;
+  for (const o of merged) { o.parent.remove(o); o.geometry.dispose(); }
+  const skeleton = new THREE.Skeleton(bones); // inverses from the joints as they are now
+  for (const [key, list] of Object.entries(parts)) {
+    if (!list.length) continue;
+    const geo = mergeGeometries(list);
+    for (const g of list) g.dispose();
+    const mesh = new THREE.SkinnedMesh(geo, new THREE.MeshStandardMaterial({
+      vertexColors: true, roughness: 0.8, side: key === 'double' ? THREE.DoubleSide : THREE.FrontSide,
+    }));
+    mesh.castShadow = true;
+    mesh.frustumCulled = false; // its bounds move with the joints
+    root.add(mesh);
+    mesh.updateMatrixWorld(true);
+    mesh.bind(skeleton, mesh.matrixWorld);
+  }
+  return fig;
 }
 
 export function createFigure(options = {}) {

@@ -36,6 +36,10 @@ Rendering uses tone mapping that keeps colours true while taming bright highligh
 - **Medium:** a gentle glow on the brightest highlights, smoothed edges (SMAA), 2048 shadows.
 - **High:** all of that plus ambient occlusion (the soft darkening where things meet), 4096 shadows and full resolution on high-density screens.
 
+Until you pick a level yourself, the game watches the frame rate during play: two 4-second spells in a row under about 40 frames a second drop it one level, with a GRAPHICS note on screen. A level you pick is kept.
+
+To keep draw calls down, the umpire, line judges, ball kids before their bodies load, and the people at the club are each merged into one skinned mesh (`compactFigure` in `src/human.js`): their forty-odd parts are bound rigidly to the joints they hang from and coloured per vertex, so they still animate but draw in one call instead of forty. That took a frame from about 1,100 to 330 draw calls in the stadium and 1,300 to 420 at the club, before shadows and ambient occlusion repeat them.
+
 ## Cutscenes
 
 Key moments are cut together like a TV broadcast, with letterbox bars, captions, a quick white flash between shots, a slight handheld drift on the cameras, and the bars sliding away at the end. Play waits meanwhile; Space, Enter, Escape or a click skips.

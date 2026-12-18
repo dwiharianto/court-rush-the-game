@@ -4,7 +4,7 @@
 // rally going on, people strolling on the paths and flags in the breeze.
 import * as THREE from 'three';
 import { ARENA, CLUB, NAMES } from './config.js';
-import { createFigure, makePose, POSES } from './human.js';
+import { createFigure, compactFigure, makePose, POSES } from './human.js';
 import { canvasTexture, makeRng, noiseTexture, boardTexture, box, grassFloorTexture } from './gfx.js';
 import { buildCrowd } from './crowd.js';
 
@@ -488,6 +488,7 @@ export function buildClub(parent, { speedBoard, clockBoard } = {}) {
     fig.object3d.position.set(NX + (i ? 12.6 : -12.6), 0, NZ);
     fig.object3d.rotation.y = i ? -Math.PI / 2 : Math.PI / 2;
     group.add(fig.object3d);
+    compactFigure(fig);
     return { fig, z: NZ, target: NZ, pose: makePose(), phase: 0 };
   });
   const rBall = new THREE.Mesh(new THREE.SphereGeometry(0.07, 8, 6), new THREE.MeshStandardMaterial({ color: 0xd8f23a, roughness: 0.6 }));
@@ -544,6 +545,7 @@ export function buildClub(parent, { speedBoard, clockBoard } = {}) {
   routes.forEach(([axis, fixed, a, b, speed], i) => {
     const fig = createFigure({ ...people[i], skin: SKINS[i % SKINS.length], hair: [0x2a1d14, 0x6b4a2a, 0x1a1a1a, 0x8a6a4a][i % 4], scale: 0.95 + rnd() * 0.08 });
     group.add(fig.object3d);
+    compactFigure(fig);
     walkers.push({ fig, axis, fixed, a, b, speed, s: rnd(), dir: 1, phase: rnd() * 6, pose: makePose() });
   });
   clock.push((t, dt) => {

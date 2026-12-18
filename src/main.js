@@ -1257,14 +1257,38 @@ async function boot() {
   let quality = null;
   try { quality = localStorage.getItem('courtRush.graphics'); } catch { /* storage blocked */ }
   if (!QUALITY[quality]) quality = document.body.classList.contains('touch') || matchMedia('(pointer: coarse)').matches ? 'medium' : 'high';
-  function setQuality(q) {
+  // a level the player picked is kept; otherwise the game steps down by itself when the
+  // device cannot keep up (see watchFrameRate)
+  let qualityChosen = false;
+  try { qualityChosen = localStorage.getItem('courtRush.graphicsChosen') === '1'; } catch { /* storage blocked */ }
+  function setQuality(q, chosen = false) {
     quality = q;
     gfx.setQuality(q);
     hud.setGraphics(QUALITY[q].label);
-    try { localStorage.setItem('courtRush.graphics', q); } catch { /* storage blocked */ }
+    try {
+      localStorage.setItem('courtRush.graphics', q);
+      if (chosen) { qualityChosen = true; localStorage.setItem('courtRush.graphicsChosen', '1'); }
+    } catch { /* storage blocked */ }
   }
   setQuality(quality);
-  hud.onGraphics(() => setQuality(QUALITY_ORDER[(QUALITY_ORDER.indexOf(quality) + 1) % QUALITY_ORDER.length]));
+  hud.onGraphics(() => setQuality(QUALITY_ORDER[(QUALITY_ORDER.indexOf(quality) + 1) % QUALITY_ORDER.length], true));
+  // Frame rate watch: averaged over 4-second spells of play, two slow spells in a row
+  // (under about 40 frames a second) drop the graphics one level, once per level.
+  const fps = { t: 0, n: 0, slow: 0, skip: 1 };
+  function watchFrameRate(raw) {
+    if (qualityChosen || quality === 'low' || document.visibilityState !== 'visible') return;
+    if (game.state === 'menu' || game.state === 'matchOver' || cut.holding || raw > 0.25) return;
+    fps.t += raw; fps.n++;
+    if (fps.t < 4) return;
+    const avg = fps.t / fps.n;
+    fps.t = 0; fps.n = 0;
+    if (fps.skip > 0) { fps.skip--; return; } // the spell after a change settles in
+    fps.slow = avg > 1 / 40 ? fps.slow + 1 : 0;
+    if (fps.slow < 2) return;
+    fps.slow = 0; fps.skip = 1;
+    setQuality(QUALITY_ORDER[QUALITY_ORDER.indexOf(quality) - 1]);
+    hud.showCall(`GRAPHICS: ${QUALITY[quality].label.toUpperCase()}`);
+  }
   // commentary on or off: V, or the pause screen; remembered on this device
   let commentaryOn = true;
   try { commentaryOn = localStorage.getItem('courtRush.commentary') !== '0'; } catch { /* storage blocked */ }
@@ -1909,6 +1933,7 @@ async function boot() {
   let wasLive = false;
   function frame(now) {
     const dt = Math.min(0.1, (now - last) / 1000);
+    if (!paused) watchFrameRate((now - last) / 1000);
     last = now;
     if (paused) {
       gfx.render();
