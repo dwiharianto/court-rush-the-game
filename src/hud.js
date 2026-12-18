@@ -28,6 +28,7 @@ export function createHud(doc = document) {
     row,
     name: row.querySelector('.sb-nm'),
     ch: row.querySelector('.sb-ch'),
+    sets: row.querySelector('.sb-sets'),
     games: row.querySelector('.sb-games'),
     points: row.querySelector('.sb-points'),
   }));
@@ -72,7 +73,8 @@ export function createHud(doc = document) {
   const lengthButtons = [...doc.querySelectorAll('#menu-length button')];
   const eventsEl = doc.getElementById('menu-events'), surfacesEl = doc.getElementById('menu-surfaces');
   const bracketEl = doc.getElementById('bracket'), abandonButton = doc.getElementById('abandon');
-  let mode = 'exhibition', eventId = 'porto', length = 6, modeHandler = null, abandonHandler = null;
+  let mode = 'exhibition', eventId = 'porto', length = 6, sets = 1, modeHandler = null, abandonHandler = null;
+  const lengthText = (n, s) => (s > 1 ? `Best of ${2 * s - 1} sets, tiebreak at ${n}-${n}` : n <= 4 ? `Short set: first to ${n} games, tiebreak at ${n}-${n}` : `One set: first to ${n} games, tiebreak at ${n}-${n}`);
   const pickMode = (m) => {
     mode = m;
     for (const o of modeButtons) o.classList.toggle('on', o.dataset.mode === m);
@@ -85,24 +87,25 @@ export function createHud(doc = document) {
     for (const id of ['row-venues', 'row-levels', 'row-length']) doc.getElementById(id).classList.toggle('hidden', m === 'career');
     doc.getElementById('mn-career').classList.toggle('hidden', m !== 'career');
     menu.dataset.mode = m;
-    if (modeHandler) modeHandler({ mode, eventId, length });
+    if (modeHandler) modeHandler({ mode, eventId, length, sets });
   };
   const pickEvent = (id) => {
     eventId = id;
     for (const o of eventButtons) o.classList.toggle('on', o.dataset.event === id);
-    if (modeHandler) modeHandler({ mode, eventId, length });
+    if (modeHandler) modeHandler({ mode, eventId, length, sets });
   };
-  const pickLength = (n) => {
-    length = n;
-    for (const o of lengthButtons) o.classList.toggle('on', +o.dataset.len === n);
-    doc.getElementById('menu-foot').textContent = `First to ${n} games, win by 2`;
-    if (modeHandler) modeHandler({ mode, eventId, length });
+  // match length: games to win a set, and sets to win the match (best of 3 is 2)
+  const pickLength = (n, s = 1) => {
+    length = n; sets = s;
+    for (const o of lengthButtons) o.classList.toggle('on', +o.dataset.len === n && +(o.dataset.sets || 1) === s);
+    doc.getElementById('menu-foot').textContent = lengthText(n, s);
+    if (modeHandler) modeHandler({ mode, eventId, length, sets });
   };
   for (const b of modeButtons) b.addEventListener('click', () => pickMode(b.dataset.mode));
   for (const b of eventButtons) b.addEventListener('click', () => pickEvent(b.dataset.event));
-  for (const b of lengthButtons) b.addEventListener('click', () => pickLength(+b.dataset.len));
+  for (const b of lengthButtons) b.addEventListener('click', () => pickLength(+b.dataset.len, +(b.dataset.sets || 1)));
   abandonButton.addEventListener('click', () => { if (abandonHandler) abandonHandler(); });
-  playButton.addEventListener('click', () => { if (playHandler) playHandler({ level, surface, venue, mode, eventId, length }); });
+  playButton.addEventListener('click', () => { if (playHandler) playHandler({ level, surface, venue, mode, eventId, length, sets }); });
   // How to play: the controls, in a panel of their own
   const howtoEl = doc.getElementById('howto');
   const howtoOpen = doc.getElementById('howto-open');
@@ -255,12 +258,12 @@ export function createHud(doc = document) {
     onMode(handler) { modeHandler = handler; },
     onAbandon(handler) { abandonHandler = handler; },
     // restore remembered choices
-    setChoices({ mode: m, eventId: e, length: n } = {}) {
-      if (n === 3 || n === 6) pickLength(n);
+    setChoices({ mode: m, eventId: e, length: n, sets: st } = {}) {
+      if (n === 3 || n === 6) pickLength(n, st === 2 ? 2 : 1);
       if (e && eventButtons.some((b) => b.dataset.event === e)) pickEvent(e);
       if (m === 'exhibition' || m === 'tournament' || m === 'career') pickMode(m);
     },
-    choices() { return { mode, eventId, length, level, surface, venue }; },
+    choices() { return { mode, eventId, length, sets, level, surface, venue }; },
     // a running tournament locks the event and length; the play button names the next match
     setTournamentState({ active, label }) {
       for (const b of [...eventButtons, ...lengthButtons, ...levelButtons]) b.disabled = !!active && mode === 'tournament';
@@ -354,9 +357,12 @@ export function createHud(doc = document) {
       doc.body.classList.remove('in-menu');
       playButton.blur();
     },
-    // score: { games: [a, b], points: ['15', '30'], server: 0 | 1 }
+    // score: { games: [a, b], points: ['15', '30'], server: 0 | 1, sets: [[a, b, tiebreak loser's points]], tiebreak }
     setScore(score) {
+      const sets = score.sets || [];
+      doc.getElementById('scoreboard').classList.toggle('tiebreak', !!score.tiebreak);
       for (let i = 0; i < 2; i++) {
+        els[i].sets.innerHTML = sets.map((x) => `<i class="${x[i] > x[1 - i] ? 'won' : ''}">${x[i]}${x[2] !== null && x[i] < x[1 - i] ? `<sup>${x[2]}</sup>` : ''}</i>`).join('');
         els[i].games.textContent = score.games[i];
         els[i].points.textContent = score.points[i];
         els[i].row.classList.toggle('serving', score.server === i);

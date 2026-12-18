@@ -2,7 +2,7 @@
 // createGame() has no rendering or DOM in it, so tests can run it headless.
 import { WALLS, AI, AUDIO, BALL, CALLS, CONTACT, COURT, DEFAULT_SURFACE, DIVE, FOOTWORK, POWER, WIND, STAMINA, NAMES, SPIN, SURFACES, PLAYER, RALLY, SERVE, SERVE_ANIM, SHOT, SMASH, SWING, VOLLEY } from './config.js';
 import { createBall, stepBall, planShot, predictAtPlane, lowerOverNet, copyBall } from './ball.js';
-import { createMatch, awardPoint, fault, serveFromRight, inSingles, inServiceBox, lineMargin, serviceMargin, tiredness } from './rules.js';
+import { createMatch, awardPoint, fault, scoreText, serveFromRight, inSingles, inServiceBox, lineMargin, serviceMargin, tiredness } from './rules.js';
 import { createAI } from './ai.js';
 import { createStats, resetStats, loadStats, statRows } from './stats.js';
 import { createTournament, nextOpponent, recordResult, levelFor, roundName, bracket, EVENTS } from './tournament.js';
@@ -62,7 +62,7 @@ export function createGame(options = {}) {
   const plane = {};
   const gauss = () => (rng() + rng() + rng() - 1.5) * 2;
   let input = NO_INPUT;
-  let match = createMatch({ gamesToWin: options.gamesToWin ?? NAMES.gamesToWin, firstServer: options.firstServer ?? 0 });
+  let match = createMatch({ gamesToWin: options.gamesToWin ?? NAMES.gamesToWin, setsToWin: options.setsToWin ?? 1, firstServer: options.firstServer ?? 0 });
   let serveError = 0; // timing error of the serve in progress
   let cpuServeError = 0;
   let tossVy = TOSS_VY, tossOff = 0; // this toss: launch speed, and how far it strayed from the ideal spot
@@ -569,7 +569,7 @@ export function createGame(options = {}) {
     afterPause = match.over ? 'matchOver' : 'serve';
     events.push({
       type: 'point', winner, reason, serveReason, server, hitter: ball.lastHitter, rallyHits: g.rallyHits,
-      game: result.game, set: result.set,
+      game: result.game, set: result.set, match: result.match, tiebreak: result.tiebreak,
     });
   }
 
@@ -729,7 +729,7 @@ export function createGame(options = {}) {
 
   // ------------------------------------------------------------ step
   function start() {
-    match = createMatch({ gamesToWin: options.gamesToWin ?? NAMES.gamesToWin, firstServer: options.firstServer ?? 0 });
+    match = createMatch({ gamesToWin: options.gamesToWin ?? NAMES.gamesToWin, setsToWin: options.setsToWin ?? 1, firstServer: options.firstServer ?? 0 });
     events.push({ type: 'matchStart' });
     challenges[0] = challenges[1] = CALLS.challenges;
     for (const p of players) p.stamina = 1;
@@ -895,7 +895,9 @@ export function createGame(options = {}) {
         if (afterPause === 'matchOver') {
           g.state = 'matchOver';
           ball.visible = false;
-          events.push({ type: 'matchOver', winner: match.winner, games: match.games.slice() });
+          // games: the deciding set's games (or the only set's); score: the whole match, from the player's side
+          const last = match.setScores[match.setScores.length - 1] || [match.games[0], match.games[1]];
+          events.push({ type: 'matchOver', winner: match.winner, games: [last[0], last[1]], sets: match.sets.slice(), score: scoreText(match, 0), winnerScore: scoreText(match, match.winner) });
         } else setupServe();
       }
     }
@@ -912,7 +914,7 @@ const FOOTWORK_NOTES = { jammed: 'JAMMED', stretched: 'STRETCHED', low: 'LOW BAL
 async function boot() {
   const THREE = await import('three');
   const { RENDER } = await import('./config.js');
-  const { pointLabels, gameCall } = await import('./rules.js');
+  const { pointLabels, gameCall, stakes } = await import('./rules.js');
   const { createWorld } = await import('./scene.js');
   const { createHud } = await import('./hud.js');
   const { createCharacter } = await import('./human.js');
@@ -1012,7 +1014,7 @@ async function boot() {
   });
   const showScore = () => {
     const m = game.match;
-    hud.setScore({ games: m.games, points: pointLabels(m), server: m.server });
+    hud.setScore({ games: m.games, points: pointLabels(m), server: m.server, sets: m.setScores, tiebreak: m.tiebreak });
     hud.setWind(game.wind);
     world.setWind(game.wind);
   };
@@ -1056,7 +1058,7 @@ async function boot() {
   // the menu for the chosen mode: the draw, the next match on the button, the court behind
   function refreshMenu() {
     const c = hud.choices();
-    store.set('courtRush.choices', { mode: c.mode, eventId: c.eventId, length: c.length });
+    store.set('courtRush.choices', { mode: c.mode, eventId: c.eventId, length: c.length, sets: c.sets });
     if (c.mode === 'career') {
       hud.showBracket(null);
       const s = career.summary();
@@ -1071,7 +1073,7 @@ async function boot() {
       showCourt(up ? up.surface : 'clay', up ? up.venue : 'club');
       return;
     }
-    hud.setFoot(`First to ${c.length} games, win by 2`);
+    hud.setFoot(c.sets > 1 ? `Best of ${2 * c.sets - 1} sets, tiebreak at ${c.length}-${c.length}` : `${c.length <= 4 ? 'Short set' : 'One set'}: first to ${c.length} games, tiebreak at ${c.length}-${c.length}`);
     showCourt(null, c.venue);
     world.setTheme(c.mode === 'tournament' ? themeForEvent(EVENTS.find((e) => e.id === (tour && live() ? tour.eventId : c.eventId))) : DEFAULT_THEME);
     if (c.mode !== 'tournament') {
@@ -1107,7 +1109,7 @@ async function boot() {
     getProfile: () => me,
     onClose: () => { hud.showMenu(); refreshMenu(); },
     onPlayMatch: (m) => startMatch({
-      mode: 'career', level: m.level, surface: m.surface, venue: m.venue, gamesToWin: m.gamesToWin,
+      mode: 'career', level: m.level, surface: m.surface, venue: m.venue, gamesToWin: m.gamesToWin, setsToWin: m.setsToWin || 1,
       cpu: { ...cpuOpponent(me, seeded(hashName(m.opponent.name))), build: me.build, name: m.opponent.name },
       title: m.event.name, round: m.round, theme: themeForEvent(m.event),
     }),
@@ -1120,17 +1122,18 @@ async function boot() {
   hud.onPlay((c) => {
     audio.unlock();
     if (c.mode === 'career') { hud.hideMenu(); career.open(); return; }
-    let difficulty = c.level, surface = c.surface, gamesToWin = c.length;
+    let difficulty = c.level, surface = c.surface, gamesToWin = c.length, setsToWin = c.sets || 1;
     let title = NAMES.tour, round = 'EXHIBITION', cpuNext;
     if (c.mode === 'tournament') {
       if (!live()) {
-        tour = createTournament({ eventId: c.eventId, difficulty: c.level, gamesToWin: c.length, playerName: me.name, seed: Date.now() });
+        tour = createTournament({ eventId: c.eventId, difficulty: c.level, gamesToWin: c.length, setsToWin: c.sets || 1, playerName: me.name, seed: Date.now() });
         saveTour();
       }
       const opp = nextOpponent(tour);
       difficulty = levelFor(tour);
       surface = tour.surface;
       gamesToWin = tour.gamesToWin;
+      setsToWin = tour.setsToWin || 1;
       cpuNext = { ...cpuOpponent(me, seeded(hashName(opp.name))), name: opp.name }; // each entrant keeps their look
       title = tour.name;
       round = roundName(tour);
@@ -1138,11 +1141,11 @@ async function boot() {
       cpuNext = cpuOpponent(me); // a new opponent each match
     }
     applySurface(surface);
-    startMatch({ mode: c.mode, difficulty, surface, gamesToWin, cpu: cpuNext, title, round });
+    startMatch({ mode: c.mode, difficulty, surface, gamesToWin, setsToWin, cpu: cpuNext, title, round });
   });
   // the round of the match in play (tournament or career), for the commentary
   let currentRound = null, currentTitle = '';
-  function startMatch({ mode, difficulty, level, surface, venue, gamesToWin, cpu: next, title, round, theme }) {
+  function startMatch({ mode, difficulty, level, surface, venue, gamesToWin, setsToWin = 1, cpu: next, title, round, theme }) {
     world.setTheme(theme || (mode === 'tournament' && tour ? themeForEvent(EVENTS.find((e) => e.id === tour.eventId)) : DEFAULT_THEME));
     audio.unlock();
     matchMode = mode;
@@ -1153,7 +1156,7 @@ async function boot() {
     hud.setTitle(title, round);
     world.setTourName(title);
     showCourt(surface, venue);
-    game = createGame({ difficulty, level, surface, gamesToWin, venue: venue || world.venue });
+    game = createGame({ difficulty, level, surface, gamesToWin, setsToWin, venue: venue || world.venue });
     world.clearDeadBalls();
     world.resetWear();
     wasLive = false;
@@ -1180,7 +1183,7 @@ async function boot() {
     audio.pause();
     const m = game.match;
     const labels = pointLabels(m);
-    hud.showPause(`${me.name} ${m.games[0]} : ${m.games[1]} ${cpu.name}   (${labels[0]} : ${labels[1]})`, statsData());
+    hud.showPause(`${me.name} ${scoreText(m, 0)} ${cpu.name}   (${m.tiebreak ? 'tiebreak ' : ''}${labels[0]} : ${labels[1]})`, statsData());
   }
   function resume() {
     if (!paused) return;
@@ -1312,7 +1315,7 @@ async function boot() {
     const big = e.game || e.rallyHits >= 9;
     const breakOfServe = e.game && e.server === l;
     let we = null, le = null;
-    if (breakOfServe || (e.set && e.game)) we = 'comeOn';
+    if (breakOfServe || e.set) we = 'comeOn';
     else if (big) we = Math.random() < 0.6 ? 'fist' : 'comeOn';
     else if (erred === -1) we = Math.random() < 0.45 ? 'fist' : null; // a clean winner or an ace
     else we = Math.random() < 0.15 ? 'fist' : null;
@@ -1491,7 +1494,10 @@ async function boot() {
   // the result, as a broadcast card over a slow wide shot
   function resultCard(won, title) {
     const G = game.match.games, S = game.stats;
-    const row = (side) => `<div class="cc-row${(won ? 0 : 1) === side ? ' win' : ''}"><span>${(side ? cpu.name : me.name).replace(/[<>&]/g, '')}</span><b>${G[side]}</b></div>`;
+    // each set's games, the tiebreak loser's points in small
+    const sets = game.match.setScores.length ? game.match.setScores : [[G[0], G[1], null]];
+    const cells = (side) => sets.map((x) => `<b>${x[side]}${x[2] !== null && x[side] < x[1 - side] ? `<sup>${x[2]}</sup>` : ''}</b>`).join('');
+    const row = (side) => `<div class="cc-row${(won ? 0 : 1) === side ? ' win' : ''}"><span>${(side ? cpu.name : me.name).replace(/[<>&]/g, '')}</span>${cells(side)}</div>`;
     const card = `<div class="cc-event">${(currentTitle || NAMES.tour).replace(/[<>&]/g, '')}</div>
       <div class="cc-round">${currentRound && currentRound !== 'EXHIBITION' ? currentRound : 'EXHIBITION'}</div>
       ${row(0)}${row(1)}
@@ -1504,10 +1510,9 @@ async function boot() {
   }
   // your match: the match point again, you, the crowd, your opponent, the trophy for a title, the card
   function matchWonShots(title) {
-    const G = game.match.games;
     return [
       ...replayShots(serveAt - 0.2, recT, { tag: 'MATCH POINT', maxSource: 4 }),
-      playerShot(0, 3.3, ['GAME, SET AND MATCH', `${me.name} wins ${G[0]}-${G[1]}`, currentTitle || 'EXHIBITION'], { emote: 'arms', start: () => world.cheer(1) }),
+      playerShot(0, 3.3, ['GAME, SET AND MATCH', `${me.name} wins ${scoreText(game.match, 0)}`, currentTitle || 'EXHIBITION'], { emote: 'arms', start: () => world.cheer(1) }),
       crowdShot(2.2),
       playerShot(1, 1.8, null, { emote: 'headInHands', a0: 0.4, a1: 0.1, r0: 4.6, r1: 4.0, y: 1.3, ty: 0.9 }),
       ...(title ? trophyShots(title) : []),
@@ -1550,16 +1555,18 @@ async function boot() {
   }
   // before each point: match point, break point, deuce, a tired player
   function previewPoint() {
-    const m = game.match, s = m.server, r = 1 - s, P = m.points, G = m.games, toWin = m.gamesToWin;
-    const winsGame = (a) => P[a] >= 3 && P[a] > P[1 - a];
-    const winsMatch = (a) => winsGame(a) && G[a] + 1 >= toWin && G[a] + 1 - G[1 - a] >= 2;
-    bpOpen = winsGame(r);
+    const m = game.match, s = m.server, r = 1 - s, P = m.points;
+    const st = [stakes(m, 0), stakes(m, 1)];
+    bpOpen = !m.tiebreak && st[r] !== null; // the receiver one point from the game
     fillerSaid = false;
-    if (winsMatch(0) || winsMatch(1)) {
+    // the stakes on the scoreboard: set point, match point
+    const big = st[0] === 'match' || st[1] === 'match' ? 'MATCH POINT' : st[0] === 'set' || st[1] === 'set' ? 'SET POINT' : null;
+    if (big) hud.showCall(big);
+    if (st[0] === 'match' || st[1] === 'match') {
       const final = currentRound === 'FINAL';
       if (talk(final ? 'championshipPoint' : 'matchPoint', 0.9, 0.4)) return;
     } else if (bpOpen) { if (talk('breakPoint', 0.6, 0.4)) return; }
-    else if (P[0] >= 3 && P[0] === P[1]) { if (talk('deuce', 0.35, 0.4)) return; }
+    else if (!m.tiebreak && P[0] >= 3 && P[0] === P[1]) { if (talk('deuce', 0.35, 0.4)) return; }
     for (const side of [0, 1]) {
       if (game.players[side].stamina < 0.3 && saidTired[side] !== gamesPlayed()) {
         saidTired[side] = gamesPlayed();
@@ -1572,7 +1579,7 @@ async function boot() {
     streak = streak.side === e.winner ? { side: e.winner, n: streak.n + 1 } : { side: e.winner, n: 1 };
     if (e.winner !== e.server && talk('break', 0.85)) return true;
     if (streak.n === 3 && talk('momentum', 0.8)) return true;
-    if (Math.random() < 0.45) {
+    if (!e.set && !e.tiebreak && Math.random() < 0.45) {
       const [a, b] = game.match.games, hi = Math.max(a, b), lo = Math.min(a, b);
       const names = hi === lo ? [`score.all.${hi}`, 'react.level'] : [`score.${hi}-${lo}`, hi - lo >= 3 ? 'react.big' : 'react.close'];
       return audio.sequence(names, { delay: 1.1 });
@@ -1580,7 +1587,7 @@ async function boot() {
     return false;
   }
   function commentPoint(e) {
-    if (e.set) return; // the match is over: matchOver has the last word
+    if (e.match) return; // the match is over: matchOver has the last word
     if (e.game && commentGame(e)) return;
     if (bpOpen && e.winner === e.server && !e.game && talk('breakSaved', 0.7)) return;
     const long = e.rallyHits >= 12;
@@ -1723,8 +1730,14 @@ async function boot() {
           showScore();
           const m = game.match;
           let sub;
-          if (e.set) sub = `GAME, SET AND MATCH ${shortName(e.winner)}`;
+          if (e.match) sub = `GAME, SET AND MATCH ${shortName(e.winner)}`;
+          else if (e.set) sub = `GAME AND SET ${shortName(e.winner)}`;
+          else if (e.tiebreak) sub = 'TIEBREAK';
           else if (e.game) sub = `GAME ${shortName(e.winner)}`;
+          else if (m.tiebreak) {
+            const labels = pointLabels(m);
+            sub = `TIEBREAK ${labels[0]} : ${labels[1]}`;
+          }
           else {
             const call = gameCall(m);
             if (call.call === 'deuce') sub = 'DEUCE';
@@ -1738,7 +1751,7 @@ async function boot() {
           if (e.reason === 'out') audio.call('Out!');
           else if (e.reason === 'doubleFault' && e.serveReason === 'out') audio.call('Fault!');
           if ((e.reason === 'out' || (e.reason === 'doubleFault' && e.serveReason === 'out')) && lastBounce) world.lineCall({ x: lastBounce.x, z: lastBounce.z, kind: 'out' });
-          if (!e.set) crowdReact(e);
+          if (!e.match) crowdReact(e);
           commentPoint(e);
           break;
         }
@@ -1747,9 +1760,9 @@ async function boot() {
           audio.converse('matchWon', { delay: 0.8, force: true }) || audio.commentate('matchWon', { delay: 0.8, force: true });
           const won = e.winner === 0;
           hud.hideMessage();
-          const score = `${me.name} ${e.games[0]} : ${e.games[1]} ${cpu.name}`;
+          const score = `${me.name} ${e.score} ${cpu.name}`;
           if (matchMode === 'career') {
-            const r = career.recordResult(won, e.games);
+            const r = career.recordResult(won, e.games, false, e.winnerScore);
             hud.showMenu({
               headline: r && r.champion ? 'CHAMPION!' : won ? 'YOU WIN' : 'YOU LOSE',
               detail: r ? `${score} | ${r.champion ? `${r.event.name} winner` : won ? `into the ${(r.next || 'next round').toLowerCase()}` : `out in the ${r.round.toLowerCase()}`}` : score,
@@ -1760,7 +1773,7 @@ async function boot() {
             hud.setTournamentState({ active: false, label: 'Continue career' });
           } else if (matchMode === 'tournament' && live()) {
             const round = roundName(tour);
-            recordResult(tour, won, e.games);
+            recordResult(tour, won, e.games, e.winnerScore);
             saveTour();
             const champion = tour.status === 'won';
             hud.showMenu({

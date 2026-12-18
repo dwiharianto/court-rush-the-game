@@ -10,6 +10,7 @@
 // Stages: 'junior' (14 to 17), then 'pro'. College is the optional path in between,
 // still to come: the decision at 18 already offers it.
 import { AI } from './config.js';
+import { simulatedScore } from './rules.js';
 
 export const WEEKS = 12;
 const JUNIOR_POOL = 64, PRO_POOL = 128;
@@ -159,10 +160,10 @@ function newPlayer(r, taken, age, id) {
   };
 }
 
-export function createCareer({ name, build = 'male', difficulty = 'normal', gamesToWin = 3, seed = Date.now() } = {}) {
+export function createCareer({ name, build = 'male', difficulty = 'normal', gamesToWin = 3, setsToWin = 1, seed = Date.now() } = {}) {
   const c = {
     version: 1, seed, rng: (seed >>> 0) || 1,
-    settings: { difficulty, gamesToWin, build },
+    settings: { difficulty, gamesToWin, setsToWin, build },
     season: 1, week: 0, t: 0, // t: weeks played since the start, for the rolling rankings
     players: [], nextId: 1,
     you: {
@@ -233,14 +234,10 @@ function makeDraw(event, entrants) {
   for (let i = 0; i < slots.length; i += 2) first.push({ a: slots[i], b: slots[i + 1], winner: null, score: '' });
   return { event, entrants: entrants.map((e) => e.id), seeds: Object.fromEntries(entrants.slice(0, event.draw / 4).map((e, i) => [e.id, i + 1])), rounds: [first], round: 0, done: false, champion: null };
 }
-function scoreline(r, toWin) {
-  if (r() < 0.18) return `${toWin + 1}-${toWin - 1}`;
-  return `${toWin}-${Math.floor(r() * (toWin - 1))}`;
-}
 function simMatch(c, m, r) {
   const A = byId(c, m.a), B = byId(c, m.b);
   m.winner = r() < winChance(A.rating, B.rating) ? m.a : m.b;
-  m.score = scoreline(r, c.settings.gamesToWin);
+  m.score = simulatedScore(r, c.settings.gamesToWin, c.settings.setsToWin || 1);
 }
 // round reached -> index into the tier's points: winner 0, final 1, semi 2, ...
 function award(c, draw) {
@@ -371,14 +368,14 @@ export function nextMatch(c) {
   const rating = opp.rating + DIFFICULTY_SHIFT[c.settings.difficulty];
   return {
     event: d.event, round: roundName(d), opponent: { id: opp.id, name: opp.name, rating: opp.rating, rank: rankOf(c, opp.id), style: opp.style, age: opp.age, rival: opp.id === c.story.rival },
-    level: levelForRating(rating), gamesToWin: c.settings.gamesToWin, surface: d.event.surface, venue: d.event.venue,
+    level: levelForRating(rating), gamesToWin: c.settings.gamesToWin, setsToWin: c.settings.setsToWin || 1, surface: d.event.surface, venue: d.event.venue,
     yourRank: rankOf(c, 0), seed: d.seeds[0] || null,
   };
 }
 
 // Record the player's match (played, or simulated when `games` is null).
 // Returns a summary: { won, score, round, out, champion, event }.
-export function recordMatch(c, won, games = null) {
+export function recordMatch(c, won, games = null, score = null) {
   const d = c.current.draw;
   const r = rng(c);
   const m = d.rounds[d.round].find((x) => x.a === 0 || x.b === 0);
@@ -386,11 +383,12 @@ export function recordMatch(c, won, games = null) {
   if (won === null) won = r() < winChance(c.you.rating, opp.rating);
   const toWin = c.settings.gamesToWin;
   if (!games) {
-    const lose = Math.floor(r() * (toWin - 1));
-    games = won ? [toWin, lose] : [lose, toWin];
+    score = simulatedScore(r, toWin, c.settings.setsToWin || 1);
+    const [w, l] = score.split(' ').pop().split('(')[0].split('-').map(Number);
+    games = won ? [w, l] : [l, w];
   }
   m.winner = won ? 0 : opp.id;
-  m.score = `${Math.max(...games)}-${Math.min(...games)}`;
+  m.score = score || `${Math.max(...games)}-${Math.min(...games)}`;
   const round = roundName(d);
   // the player's rating follows results (a little) as well as age
   const exp = winChance(c.you.rating, opp.rating);

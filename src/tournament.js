@@ -3,6 +3,7 @@
 // the other matches in the draw are simulated from the players' ratings.
 // Pure logic and plain data, so a tournament can be saved and resumed.
 import { CPU_NAMES } from './profile.js';
+import { simulatedScore } from './rules.js';
 
 export const EVENTS = [
   { id: 'porto', name: 'PORTO VELANO OPEN', surface: 'clay' },
@@ -19,7 +20,7 @@ function rngFrom(seed) {
 }
 
 // A new draw. The player is unseeded; seeds 1 and 2 sit at opposite ends.
-export function createTournament({ eventId, difficulty, gamesToWin, playerName, seed = Date.now() }) {
+export function createTournament({ eventId, difficulty, gamesToWin, setsToWin = 1, playerName, seed = Date.now() }) {
   const event = EVENTS.find((e) => e.id === eventId) || EVENTS[0];
   const rng = rngFrom(seed);
   const names = CPU_NAMES.filter((n) => n !== playerName).sort(() => rng() - 0.5).slice(0, SIZE - 1);
@@ -34,7 +35,7 @@ export function createTournament({ eventId, difficulty, gamesToWin, playerName, 
   cpus.slice(2).forEach((c, i) => { slots[free[i]] = c; });
   return {
     eventId: event.id, name: event.name, surface: event.surface,
-    difficulty, gamesToWin, seed,
+    difficulty, gamesToWin, setsToWin, seed,
     entrants: slots,
     // rounds[r] lists that round's matches: { a, b, winner, score } by entrant index
     rounds: [[0, 1, 2, 3].map((i) => ({ a: 2 * i, b: 2 * i + 1, winner: -1, score: '' }))],
@@ -62,17 +63,11 @@ export function levelFor(t) {
 export const roundName = (t) => ROUNDS[Math.min(t.round, ROUNDS.length - 1)];
 
 // a simulated scoreline, winner first
-function scoreline(rng, toWin) {
-  const loser = Math.floor(rng() * (toWin - 1));
-  if (rng() < 0.18) return `${toWin + 1}-${toWin - 1}`;
-  return `${toWin}-${loser}`;
-}
-
 function simulate(t, m, rng) {
   const A = t.entrants[m.a], B = t.entrants[m.b];
   const pA = 0.5 + (A.rating - B.rating) * 1.4;
   m.winner = rng() < Math.max(0.1, Math.min(0.9, pA)) ? m.a : m.b;
-  m.score = scoreline(rng, t.gamesToWin);
+  m.score = simulatedScore(rng, t.gamesToWin, t.setsToWin || 1);
 }
 
 function advance(t, rng) {
@@ -86,13 +81,13 @@ function advance(t, rng) {
 
 // The player's match is over: record it, play out the rest of the round, move on.
 // games: [player games, opponent games]
-export function recordResult(t, won, games) {
+export function recordResult(t, won, games, score = null) {
   if (t.status !== 'playing') return t;
   const rng = rngFrom(t.seed + 7919 * (t.round + 1));
   const me = you(t);
   const m = playerMatch(t);
   m.winner = won ? me : (m.a === me ? m.b : m.a);
-  m.score = `${Math.max(...games)}-${Math.min(...games)}`;
+  m.score = score || `${Math.max(...games)}-${Math.min(...games)}`;
   for (const o of t.rounds[t.round]) if (o !== m) simulate(t, o, rng);
   if (!won) {
     t.status = 'lost';

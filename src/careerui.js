@@ -105,17 +105,17 @@ export function createCareerUI(doc, { onPlayMatch, onClose, getProfile }) {
       <p>You start at fourteen, at the Halvik Academy, on the junior circuit. Win your way up the junior rankings, choose your road at eighteen, then climb the pro tour from the Circuit to the four Crowns. Your coach and your rival will be with you all the way.</p>
       <p class="cr-dim">Playing as <b>${esc(p.name)}</b>. Change your name and look with Customise player on the start screen.</p>
       <div class="cr-opt"><span>Opponents</span><div class="cr-seg" data-k="difficulty"><button data-v="easy">Easy</button><button data-v="normal" class="on">Normal</button><button data-v="hard">Hard</button></div></div>
-      <div class="cr-opt"><span>Match length</span><div class="cr-seg" data-k="gamesToWin"><button data-v="3" class="on">Short: first to 3</button><button data-v="6">Standard: first to 6</button></div></div>
+      <div class="cr-opt"><span>Match length</span><div class="cr-seg" data-k="length"><button data-v="3" class="on">Short: first to 3</button><button data-v="6">One set: first to 6</button><button data-v="6x2">Best of 3 sets</button></div></div>
       <button type="button" class="cr-primary cr-start">Start career</button>
       <button type="button" class="cr-link cr-import">Import a saved career</button>
     </div>`;
-    const opts = { difficulty: 'normal', gamesToWin: 3 };
+    const opts = { difficulty: 'normal', length: '3' };
     body.querySelectorAll('.cr-seg').forEach((seg) => seg.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => {
       seg.querySelectorAll('button').forEach((o) => o.classList.toggle('on', o === b));
-      opts[seg.dataset.k] = seg.dataset.k === 'gamesToWin' ? +b.dataset.v : b.dataset.v;
+      opts[seg.dataset.k] = b.dataset.v;
     })));
     body.querySelector('.cr-start').addEventListener('click', () => {
-      c = createCareer({ name: p.name, build: p.build, difficulty: opts.difficulty, gamesToWin: opts.gamesToWin, seed: Date.now() });
+      c = createCareer({ name: p.name, build: p.build, difficulty: opts.difficulty, gamesToWin: parseInt(opts.length, 10), setsToWin: opts.length.includes('x') ? 2 : 1, seed: Date.now() });
       storyIntro(c);
       save();
       tab = 'week';
@@ -362,9 +362,9 @@ export function createCareerUI(doc, { onPlayMatch, onClose, getProfile }) {
     // the match that is about to be played (for the menu's preview of the court)
     upcoming: () => (c && c.current ? nextMatch(c) : null),
     // after a played match: { won, champion, score, event, round, next }
-    recordResult(won, games, forfeit = false) {
+    recordResult(won, games, forfeit = false, score = null) {
       if (!c || !c.current) return null;
-      const r = recordMatch(c, won, games);
+      const r = recordMatch(c, won, games, forfeit ? null : score);
       if (forfeit) r.forfeit = true;
       storyAfter(c);
       const n = nextMatch(c);

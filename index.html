@@ -12,10 +12,10 @@
       <div id="scoreboard">
         <div class="sb-title"><span id="sb-tour"></span><span id="sb-wind" class="hidden" title="Wind"><span class="sb-wind-arrow">&#8593;</span><span class="sb-wind-kmh"></span></span></div>
         <div class="sb-row" data-side="0">
-          <span class="sb-dot"></span><span class="sb-name"><span class="sb-nm"></span><span class="sb-ch" title="Challenges left"></span></span><span class="sb-games">0</span><span class="sb-points">0</span>
+          <span class="sb-dot"></span><span class="sb-name"><span class="sb-nm"></span><span class="sb-ch" title="Challenges left"></span></span><span class="sb-sets"></span><span class="sb-games">0</span><span class="sb-points">0</span>
         </div>
         <div class="sb-row" data-side="1">
-          <span class="sb-dot"></span><span class="sb-name"><span class="sb-nm"></span><span class="sb-ch" title="Challenges left"></span></span><span class="sb-games">0</span><span class="sb-points">0</span>
+          <span class="sb-dot"></span><span class="sb-name"><span class="sb-nm"></span><span class="sb-ch" title="Challenges left"></span></span><span class="sb-sets"></span><span class="sb-games">0</span><span class="sb-points">0</span>
         </div>
       </div>
       <div id="message"><div id="message-main"></div><div id="message-sub"></div></div>
@@ -108,6 +108,7 @@
         <p class="howto-tip">Time your swing as the ball reaches you: the timing note after each shot tells you if you were early or late. The ring on the court shows where the CPU's shot will bounce.</p>
         <p class="howto-tip">Footwork counts too: stand an arm's length beside the ball and get there early. A ball into your body (jammed), at full stretch, very low or very high, or hit at a sprint comes off slower and wilder. Being set as your opponent hits gives you a quicker first step.</p>
         <p class="howto-tip">At the country club, watch the wind on the scoreboard: into it the ball lands shorter, with it longer, and a crosswind pushes it sideways.</p>
+        <p class="howto-tip">Sets go to 6 games, won by 2. At 6-6 there is a tiebreak: first to 7 points, won by 2, with the serve changing after the first point and then every two. A full match is the best of 3 sets.</p>
         <button id="howto-close" type="button">Got it</button>
       </div>
     </div>
@@ -167,8 +168,9 @@
             </div>
             <div class="mn-row" id="row-length"><span class="mn-label">Length</span>
               <div class="menu-levels" id="menu-length" aria-label="Match length">
-                <button data-len="3">Short<small>First to 3</small></button>
-                <button data-len="6" class="on">Standard<small>First to 6</small></button>
+                <button data-len="3" data-sets="1">Short<small>First to 3</small></button>
+                <button data-len="6" data-sets="1" class="on">One set<small>First to 6</small></button>
+                <button data-len="6" data-sets="2">Full match<small>Best of 3 sets</small></button>
               </div>
             </div>
           </section>
@@ -181,7 +183,7 @@
             </div>
             <button id="play">Play</button>
             <button id="abandon" type="button" class="hidden">Abandon tournament</button>
-            <div class="menu-foot" id="menu-foot">First to 6 games, win by 2</div>
+            <div class="menu-foot" id="menu-foot">One set: first to 6 games, tiebreak at 6-6</div>
             <div class="mn-links">
               <button id="howto-open" type="button" class="text-link">How to play</button>
               <button id="about-open" type="button" class="text-link">About</button>

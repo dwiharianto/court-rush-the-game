@@ -20,7 +20,7 @@ html, body {
 #sb-wind.hidden { display: none; }
 .sb-wind-arrow { display: inline-block; margin-right: 4px; font-weight: 800; }
 .sb-row {
-  display: grid; grid-template-columns: 16px 1fr 34px 46px; align-items: stretch;
+  display: grid; grid-template-columns: 16px 1fr auto 34px 46px; align-items: stretch;
   background: rgba(14, 18, 25, 0.92); font-size: 15px; height: 32px;
 }
 .sb-row + .sb-row { border-top: 1px solid rgba(255, 255, 255, 0.08); }
@@ -31,6 +31,11 @@ html, body {
 }
 .sb-row.serving .sb-dot::before { opacity: 1; }
 .sb-name { padding-left: 8px; white-space: nowrap; }
+.sb-sets { display: flex; align-items: stretch; font-variant-numeric: tabular-nums; }
+.sb-sets i { display: flex; align-items: center; justify-content: center; min-width: 22px; font-style: normal; color: #9fb0c4; }
+.sb-sets i.won { color: #ffffff; }
+.sb-sets sup { font-size: 0.6em; margin-left: 1px; }
+#scoreboard.tiebreak .sb-points { background: #ffffff; }
 .sb-games { justify-content: center; background: rgba(255, 255, 255, 0.07); font-variant-numeric: tabular-nums; }
 .sb-points { justify-content: center; background: #d8f23a; color: #10140a; font-variant-numeric: tabular-nums; }
 
@@ -59,7 +64,7 @@ html, body {
 
 @media (max-width: 560px) {
   #scoreboard { min-width: 190px; }
-  .sb-row { font-size: 13px; height: 28px; grid-template-columns: 14px 1fr 28px 40px; }
+  .sb-row { font-size: 13px; height: 28px; grid-template-columns: 14px 1fr auto 28px 40px; }
 }
 
 /* Start screen */

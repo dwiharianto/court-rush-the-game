@@ -6,23 +6,36 @@ import assert from 'node:assert/strict';
 import { createGame } from '../src/main.js';
 import { BALL, CALLS, COURT, SWING, SURFACES, netHeightAt } from '../src/config.js';
 import { createBall, stepBall, planShot, predictAtPlane, copyBall, lowerOverNet } from '../src/ball.js';
-import { createMatch, awardPoint, fault, pointLabels, serveFromRight, inSingles, inServiceBox } from '../src/rules.js';
+import { createMatch, awardPoint, fault, pointLabels, serveFromRight, inSingles, inServiceBox, stakes, scoreText, simulatedScore } from '../src/rules.js';
 import { createBot, playPoints, seededRng } from './bot.js';
 import { cleanName, sanitize, cpuOpponent, randomProfile, CPU_NAMES, PALETTE, DEFAULT_PROFILE } from '../src/profile.js';
 
 // ---------------------------------------------------------------- an independent scorer
 // Written separately from rules.js so the game is checked against a second implementation.
+// An independent scorer for one set to 6 with a tiebreak to 7 at 6-6.
 function mirror(firstServer = 0) {
-  return { p: [0, 0], g: [0, 0], server: firstServer, serveNumber: 1, over: false };
+  return { p: [0, 0], g: [0, 0], server: firstServer, serveNumber: 1, over: false, winner: -1, tb: false, tbFirst: -1 };
 }
 function mirrorPoint(m, w) {
   m.serveNumber = 1;
   m.p[w]++;
-  if (m.p[w] >= 4 && m.p[w] - m.p[1 - w] >= 2) {
+  const lead = m.p[w] - m.p[1 - w];
+  if (m.tb) {
+    if (m.p[w] >= 7 && lead >= 2) {
+      m.over = true; m.winner = w;
+      m.p = [0, 0]; m.g = [0, 0];
+      m.server = 1 - m.tbFirst;
+      return true;
+    }
+    if ((m.p[0] + m.p[1]) % 2 === 1) m.server = 1 - m.server;
+    return false;
+  }
+  if (m.p[w] >= 4 && lead >= 2) {
     m.g[w]++;
     m.p = [0, 0];
     m.server = 1 - m.server;
-    if (m.g[w] >= 6 && m.g[w] - m.g[1 - w] >= 2) m.over = true;
+    if (m.g[w] >= 6 && m.g[w] - m.g[1 - w] >= 2) { m.over = true; m.winner = w; m.g = [0, 0]; }
+    else if (m.g[0] === 6 && m.g[1] === 6) { m.tb = true; m.tbFirst = m.server; }
     return true;
   }
   return false;
@@ -44,18 +57,91 @@ test('point labels run 0, 15, 30, 40, deuce, advantage, game', () => {
   assert.equal(m.server, 1, 'server changes after a game');
 });
 
-test('set needs 6 games and a 2-game lead', () => {
+test('set needs 6 games and a 2-game lead, with a tiebreak at 6-6', () => {
   const m = createMatch();
   const winGame = (w) => { for (let i = 0; i < 4; i++) awardPoint(m, w); };
   for (let i = 0; i < 5; i++) { winGame(0); winGame(1); } // 5-5
   winGame(0);
   assert.equal(m.over, false, '6-5 is not a set');
-  winGame(1);
-  winGame(1);
-  assert.equal(m.over, false, '6-7 is not a set');
-  winGame(1);
-  assert.equal(m.over, true, '6-8 wins');
-  assert.equal(m.winner, 1);
+  winGame(0);
+  assert.equal(m.over, true, '7-5 wins');
+  assert.deepEqual(m.setScores, [[7, 5, null]]);
+  assert.equal(scoreText(m, 0), '7-5');
+  assert.equal(scoreText(m, 1), '5-7');
+
+  const t = createMatch();
+  const win = (w) => { for (let i = 0; i < 4; i++) awardPoint(t, w); };
+  for (let i = 0; i < 5; i++) { win(0); win(1); }
+  win(0);
+  let r = null;
+  for (let i = 0; i < 4; i++) r = awardPoint(t, 1);
+  assert.equal(r.tiebreak, true, '6-6 starts a tiebreak');
+  assert.equal(t.tiebreak, true);
+  assert.equal(stakes(t, 0), null, 'one point in a tiebreak is not a set point');
+  const first = t.server;
+  assert.equal(first, t.tbFirst);
+  // serve order: A, B, B, A, A, B, B ...
+  const order = [];
+  for (const w of [0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1]) { order.push(t.server); awardPoint(t, w); } // 6-6 in points
+  assert.deepEqual(order, [first, 1 - first, 1 - first, first, first, 1 - first, 1 - first, first, first, 1 - first, 1 - first, first]);
+  assert.equal(t.over, false, 'a tiebreak needs a 2-point lead');
+  assert.deepEqual(pointLabels(t), ['6', '6']);
+  awardPoint(t, 1);
+  assert.equal(stakes(t, 1), 'match');
+  r = awardPoint(t, 1);
+  assert.equal(r.set && r.match, true, '8-6 wins the tiebreak');
+  assert.equal(t.winner, 1);
+  assert.deepEqual(t.setScores, [[6, 7, 6]]);
+  assert.equal(scoreText(t, 1), '7-6(6)');
+});
+
+test('best of 3 sets: a set each goes to a third, the tiebreak receiver serves next', () => {
+  const m = createMatch({ setsToWin: 2 });
+  const game = (w) => { for (let i = 0; i < 4; i++) awardPoint(m, w); };
+  for (let i = 0; i < 6; i++) game(0); // 6-0
+  assert.equal(m.over, false);
+  assert.deepEqual(m.sets, [1, 0]);
+  assert.deepEqual(m.games, [0, 0]);
+  for (let i = 0; i < 6; i++) { game(0); game(1); } // 6-6
+  const tbFirst = m.tbFirst;
+  for (let i = 0; i < 7; i++) awardPoint(m, 1);
+  assert.deepEqual(m.sets, [1, 1]);
+  assert.equal(m.server, 1 - tbFirst);
+  assert.equal(scoreText(m, 0), '6-0 6-7(0)');
+  for (let i = 0; i < 5; i++) game(0);
+  assert.equal(stakes(m, 0), null, '5-0 at 0-0 is not yet match point');
+  for (let i = 0; i < 3; i++) awardPoint(m, 0);
+  assert.equal(stakes(m, 0), 'match');
+  assert.equal(stakes(m, 1), null);
+  awardPoint(m, 0);
+  assert.equal(m.over, true);
+  assert.equal(scoreText(m, 0), '6-0 6-7(0) 6-0');
+  // short sets play a tiebreak to 5
+  const s = createMatch({ gamesToWin: 3 });
+  for (let i = 0; i < 3; i++) { for (let k = 0; k < 4; k++) awardPoint(s, 0); for (let k = 0; k < 4; k++) awardPoint(s, 1); }
+  assert.equal(s.tiebreak, true);
+  for (let i = 0; i < 5; i++) awardPoint(s, 0);
+  assert.equal(s.over, true);
+  assert.equal(scoreText(s, 0), '4-3(0)');
+});
+
+test('simulated scores are plausible', () => {
+  const rng = seededRng(5);
+  for (const [n, sets] of [[3, 1], [6, 1], [6, 2]]) {
+    for (let i = 0; i < 200; i++) {
+      const parts = simulatedScore(rng, n, sets).split(' ');
+      let won = 0, lost = 0;
+      for (const p of parts) {
+        const [w, l] = p.replace(/\(\d+\)/, '').split('-').map(Number);
+        if (w > l) won++; else lost++;
+        const hi = Math.max(w, l), lo = Math.min(w, l);
+        assert.ok((hi === n && lo <= n - 2) || (hi === n + 1 && (lo === n - 1 || lo === n)), `${n}: ${p}`);
+        assert.equal(p.includes('('), hi === n + 1 && lo === n);
+      }
+      assert.equal(won, sets);
+      assert.ok(lost < sets);
+    }
+  }
 });
 
 test('one fault gives a second serve, two lose the point', () => {
@@ -533,13 +619,14 @@ test('several hundred points of play keep the rules and score consistent', () =>
             assert.deepEqual(g.match.games, m.g, `${where()}: games`);
             assert.equal(g.match.server, m.server, `${where()}: server alternates each game`);
             assert.equal(g.match.over, m.over, `${where()}: set end`);
+            assert.equal(g.match.tiebreak, m.tb, `${where()}: tiebreak`);
             assert.equal(e.set, m.over);
             lastHit = null;
             firstBounce = null;
             break;
           }
           case 'matchOver':
-            assert.equal(e.winner, m.g[0] > m.g[1] ? 0 : 1);
+            assert.equal(e.winner, m.winner);
             m = null;
             break;
           default:
