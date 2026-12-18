@@ -136,6 +136,16 @@ function prepare(body) {
 }
 
 // ------------------------------------------------------------------ kit colours
+const channels = (c) => [(c >> 16) & 255, (c >> 8) & 255, c & 255];
+// a garment's trim: the other garment's colour if it stands out against it, else white on
+// darker colours and near-black on light ones
+function accentFor(base, other) {
+  const a = channels(base), b = channels(other);
+  const diff = Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a[2] - b[2]);
+  if (diff > 160) return hex(other);
+  const lum = (0.299 * a[0] + 0.587 * a[1] + 0.114 * a[2]) / 255;
+  return hex(lum > 0.62 ? 0x1b1f27 : 0xf4f4f4);
+}
 const DEFAULT_KIT = {
   skin: 0xd9a37c, hair: 0x2a1d14, hairStyle: 'short', headwear: 'none', headwearColor: 0xffffff,
   shirt: 0x2f9e58, shorts: 0x2452a6, shoes: 0xf2f2f2, socks: 0xffffff, sole: 0x9aa0a8,
@@ -274,6 +284,11 @@ export function createBodyRig(body, options = {}) {
     ? new THREE.MeshPhysicalMaterial({ vertexColors: true, map: skinMap, roughness: 0.6, metalness: 0, sheen: 0.35, sheenRoughness: 0.55, sheenColor: new THREE.Color(0xffb090) })
     : new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.72, metalness: 0 });
   const eyeMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.15, metalness: 0 });
+  // eyes sit in the shade of the brows; a little of their own colour keeps the whites
+  // and irises readable
+  eyeMat.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n totalEmissiveRadiance += diffuseColor.rgb * 0.22;');
+  };
   const mesh = new THREE.SkinnedMesh(geo, [mat, eyeMat]);
   if (geo.morphAttributes.position) mesh.updateMorphTargets();
   mesh.castShadow = true;
@@ -297,7 +312,7 @@ export function createBodyRig(body, options = {}) {
 
   // garments: skinned meshes on the same skeleton
   const skeleton = mesh.skeleton;
-  const garment = (g, material, colourOf) => {
+  const garment = (g, material, colourOf, accentOf = null) => {
     const A = g.arrays;
     const n = A.position.length / 3;
     const ge = new THREE.BufferGeometry();
@@ -311,6 +326,13 @@ export function createBodyRig(body, options = {}) {
       for (let i = 0; i < n; i++) colourOf(A.piece[i]).toArray(col, i * 3);
       ge.setAttribute('color', new THREE.BufferAttribute(col, 3));
     }
+    if (accentOf) {
+      // trim: its colour per vertex, and the distance from its edge (see build-bodies.mjs)
+      const acc = new Float32Array(n * 3);
+      for (let i = 0; i < n; i++) accentOf(A.piece[i]).toArray(acc, i * 3);
+      ge.setAttribute('accent', new THREE.BufferAttribute(acc, 3));
+      ge.setAttribute('trimD', new THREE.BufferAttribute(A.trimD ? new Float32Array(A.trimD) : new Float32Array(n).fill(1), 1));
+    }
     ge.computeVertexNormals();
     const m = new THREE.SkinnedMesh(ge, material);
     m.castShadow = true;
@@ -323,25 +345,48 @@ export function createBodyRig(body, options = {}) {
   if (outfit) {
     // top (piece 0), shorts or skirt below, in the player's colours;
     // the normal map keeps the fabric's folds, seams and hems
+    // trim (collar, cuffs, side panels, waistband, stripes) in a colour that goes with the
+    // kit: the other garment's colour when it stands out, else white or near-black
     const shirt = hex(o.shirt), shorts = hex(o.shorts);
-    const material = new THREE.MeshStandardMaterial({
-      vertexColors: true, roughness: 0.88, normalMap: kit.textures.outfitNormal, side: THREE.DoubleSide,
+    const shirtTrim = o.trim !== undefined ? hex(o.trim) : accentFor(o.shirt, o.shorts);
+    const shortsTrim = accentFor(o.shorts, o.shirt);
+    // technical fabric: smooth with a soft sheen, the folds and seams from the normal map
+    const material = new THREE.MeshPhysicalMaterial({
+      vertexColors: true, roughness: 0.72, normalMap: kit.textures.outfitNormal, normalScale: new THREE.Vector2(0.55, 0.55),
+      sheen: 0.45, sheenRoughness: 0.5, sheenColor: new THREE.Color(0xffffff), side: THREE.DoubleSide,
     });
-    const m = garment(outfit, material, (piece) => (piece === 0 ? shirt : shorts));
+    const m = garment(outfit, material, (piece) => (piece === 0 ? shirt : shorts), (piece) => (piece === 0 ? shirtTrim : shortsTrim));
     cloth = createCloth(m, outfit.arrays, material);
   }
   if (kit && kit.shoes) {
     // trainers in the chosen colour; the socks (top piece) stay white
     const shoe = hex(o.shoes), sock = hex(o.socks).multiplyScalar(1.45); // the texture is greyish under the socks
-    garment(kit.shoes, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, map: kit.textures.shoes }),
-      (piece) => (piece === 0 ? sock : shoe));
+    const shoeMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, map: kit.textures.shoes });
+    // the dark parts of the shoe texture (heel counter, stripes, the edge of the sole) take
+    // a colour from the kit instead of black
+    const shoeAccent = o.shoeAccent !== undefined ? hex(o.shoeAccent) : accentFor(o.shoes, o.shirt);
+    shoeMat.onBeforeCompile = (shader) => {
+      shader.uniforms.uShoeAccent = { value: shoeAccent };
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', '#include <common>\nuniform vec3 uShoeAccent;')
+        .replace('#include <color_fragment>', `#include <color_fragment>
+          {
+            float l = dot(sampledDiffuseColor.rgb, vec3(0.3, 0.59, 0.11));
+            float dk = smoothstep(0.26, 0.1, l);
+            diffuseColor.rgb = mix(diffuseColor.rgb, uShoeAccent * (0.7 + 1.2 * l), dk * 0.9);
+          }`);
+    };
+    shoeMat.customProgramCacheKey = () => 'shoe';
+    garment(kit.shoes, shoeMat, (piece) => (piece === 0 ? sock : shoe));
   }
+  let pony = null;
   if (hairGarment) {
     // hair: a sheen along the strands catches the light
-    garment(hairGarment, new THREE.MeshPhysicalMaterial({
-      color: hex(o.hair).multiplyScalar(1.6), map: kit.textures[hairKey], alphaTest: 0.45, side: THREE.DoubleSide,
+    const hairMesh = garment(hairGarment, new THREE.MeshPhysicalMaterial({
+      color: hex(o.hair).multiplyScalar(1.6), map: kit.textures[hairKey], alphaTest: 0.45, alphaToCoverage: true, side: THREE.DoubleSide,
       roughness: 0.55, sheen: 0.6, sheenRoughness: 0.35, sheenColor: hex(o.hair).lerp(new THREE.Color(0xffffff), 0.5),
     }));
+    if (hairKey === 'long') pony = makePonytail(hairMesh, bones[byName.head], prep, skeleton, object3d);
   }
   const bone = (n) => bones[byName[n]];
   const Ninv = N.map((q) => q.clone().invert());
@@ -530,6 +575,7 @@ export function createBodyRig(body, options = {}) {
   // secondary motion of the shirt and shorts, after the body has been posed and placed
   function updateCloth(dt) {
     if (cloth) cloth.update(dt, object3d, current);
+    if (pony) pony.update(dt);
   }
   // 0 dry .. 1 soaked through
   function setSweat(v) {
@@ -774,7 +820,7 @@ const CLOTH = {
   shirtTop: 1.27, // the shirt hangs free from this far above its hem (shirtTop - shirtHem, m)
   shirtHem: 1.03,
   sleeveFrom: 0.21, // sideways distance where the sleeves start
-  loose: [0.018, 0.016], // stand-off at the hem: shirt, shorts
+  loose: [0.008, 0.014], // stand-off at the hem: shirt (a fitted top), shorts
   stiffness: 90, damping: 7, // the hem spring (1/s^2, 1/s)
   inertia: 0.8, drag: 0.008, // response to the body's acceleration, and to its speed (wind)
   maxOffset: 0.07,
@@ -798,12 +844,13 @@ function createCloth(mesh, A, material) {
     lo[k] = Math.min(lo[k], y); hi[k] = Math.max(hi[k], y);
   }
   const top = [lo[0] + (C.shirtTop - C.shirtHem), lo[1] + 0.26, hi[2] - 0.03];
+  const tucked = hi[2] > -Infinity; // a top worn with a skirt is tucked into it: it does not swing
   for (let i = 0; i < n; i++) {
     const x = A.position[i * 3], y = A.position[i * 3 + 1], k = Math.min(2, A.piece[i]);
     let w = 0, sleeve = 0, shorts = 0;
     if (k === 0) {
       if (Math.abs(x) > C.sleeveFrom) sleeve = Math.min(1, (Math.abs(x) - C.sleeveFrom) / 0.12);
-      else w = Math.pow(Math.min(1, Math.max(0, (top[0] - y) / (top[0] - lo[0]))), 1.3);
+      else if (!tucked) w = Math.pow(Math.min(1, Math.max(0, (top[0] - y) / (top[0] - lo[0]))), 1.3);
     } else {
       shorts = 1;
       w = Math.min(1, Math.max(0, (top[k] - y) / (top[k] - lo[k])));
@@ -845,10 +892,15 @@ function createCloth(mesh, A, material) {
       .replace('#include <common>', `#include <common>
         attribute vec3 cloth;
         attribute float sweat;
+        attribute float trimD;
+        attribute vec3 accent;
         varying float vSweat;
+        varying float vTrimD;
+        varying vec3 vAccent;
         uniform vec3 uOff; uniform float uTwist; uniform float uFlutter; uniform float uTime; uniform vec2 uLoose;`)
       .replace('#include <skinning_vertex>', `#include <skinning_vertex>
         vSweat = sweat;
+        vTrimD = trimD; vAccent = accent;
         {
           float w = cloth.x, sleeve = cloth.y, isShorts = cloth.z;
           vec3 nrm = normalize(objectNormal);
@@ -867,8 +919,14 @@ function createCloth(mesh, A, material) {
     // sweat: patches that spread from their centres as uSweat rises, darker and glossier
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>
-        varying float vSweat; uniform float uSweat;`)
+        varying float vSweat; uniform float uSweat;
+        varying float vTrimD; varying vec3 vAccent;`)
       .replace('#include <color_fragment>', `#include <color_fragment>
+        {
+          // trim, with an edge one pixel soft
+          float fw = fwidth(vTrimD) * 0.75 + 1e-5;
+          diffuseColor.rgb = mix(diffuseColor.rgb, vAccent, 1.0 - smoothstep(-fw, fw, vTrimD));
+        }
         float wet = uSweat > 0.0 ? smoothstep(1.0 - uSweat, 1.0 - uSweat + 0.25, vSweat) * min(1.0, uSweat * 2.0) : 0.0;
         diffuseColor.rgb *= 1.0 - ${C.sweatDark.toFixed(3)} * wet;`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
@@ -924,3 +982,73 @@ function createCloth(mesh, A, material) {
   };
 }
 const UP_AXIS = new THREE.Vector3(0, 1, 0);
+
+// A ponytail that swings: the hair behind and below the back of the head moves to a bone
+// of its own, hung from the head, and that bone follows a weight on a spring (it lags the
+// head, swings through a turn and settles back).
+const PONY = { stiffness: 55, damping: 5.5, gravity: 2.5, maxAngle: 1.15 };
+function makePonytail(mesh, head, prep, skeleton, object3d) {
+  const geo = mesh.geometry, pos = geo.attributes.position, n = pos.count;
+  const hi = prep.headInfo;
+  const tail = [];
+  let rootY = -Infinity, lowY = Infinity, cx = 0, cz = 0;
+  for (let i = 0; i < n; i++) {
+    const y = pos.getY(i), z = pos.getZ(i);
+    if (z < hi.back + 0.03 && y < hi.eyeY + 0.03) { tail.push(i); rootY = Math.max(rootY, y); lowY = Math.min(lowY, y); cx += pos.getX(i); cz += z; }
+  }
+  if (tail.length < 30 || rootY - lowY < 0.08) return null;
+  cx /= tail.length; cz /= tail.length;
+  object3d.updateMatrixWorld(true);
+  const root = new THREE.Vector3(cx, rootY, Math.max(cz, hi.back + 0.01));
+  const bone = new THREE.Bone();
+  bone.name = 'ponytail';
+  head.add(bone);
+  bone.position.copy(head.worldToLocal(root.clone()));
+  bone.updateMatrixWorld(true);
+  const sk = new THREE.Skeleton([...skeleton.bones, bone]);
+  const bi = sk.bones.length - 1, headI = skeleton.bones.indexOf(head);
+  const si = geo.attributes.skinIndex, sw = geo.attributes.skinWeight;
+  for (const i of tail) {
+    const w = Math.min(1, Math.max(0, (rootY - pos.getY(i)) / 0.06)); // firm at the band, free below
+    si.setXYZW(i, headI, bi, 0, 0);
+    sw.setXYZW(i, 1 - w, w, 0, 0);
+  }
+  si.needsUpdate = true; sw.needsUpdate = true;
+  mesh.bind(sk, new THREE.Matrix4());
+  const L = Math.max(0.1, (rootY - lowY) * 0.7);
+  const restDir = new THREE.Vector3(0, -1, -0.3).normalize(); // in the head's frame: down and a little back
+  const rootW = new THREE.Vector3(), headQ = new THREE.Quaternion(), headQi = new THREE.Quaternion();
+  const restW = new THREE.Vector3(), restTip = new THREE.Vector3(), tip = new THREE.Vector3(), vel = new THREE.Vector3();
+  const want = new THREE.Vector3(), dq = new THREE.Quaternion(), lastRoot = new THREE.Vector3();
+  let ready = false;
+  return {
+    bone,
+    update(dt) {
+      if (dt <= 0) return;
+      head.updateWorldMatrix(true, false);
+      head.getWorldQuaternion(headQ);
+      bone.getWorldPosition(rootW);
+      restW.copy(restDir).applyQuaternion(headQ);
+      restTip.copy(rootW).addScaledVector(restW, L);
+      if (!ready || rootW.distanceToSquared(lastRoot) > 0.25) { tip.copy(restTip); vel.set(0, 0, 0); ready = true; } // a new point: no swing
+      lastRoot.copy(rootW);
+      const steps = Math.max(1, Math.ceil(dt / (1 / 120))), h = dt / steps;
+      for (let k = 0; k < steps; k++) {
+        vel.x += (PONY.stiffness * (restTip.x - tip.x) - PONY.damping * vel.x) * h;
+        vel.y += (PONY.stiffness * (restTip.y - tip.y) - PONY.damping * vel.y - PONY.gravity) * h;
+        vel.z += (PONY.stiffness * (restTip.z - tip.z) - PONY.damping * vel.z) * h;
+        tip.addScaledVector(vel, h);
+        want.subVectors(tip, rootW).setLength(L); // the hair does not stretch
+        tip.copy(rootW).add(want);
+      }
+      want.normalize();
+      // keep the swing within reason (never up through the head)
+      const ang = restW.angleTo(want);
+      dq.setFromUnitVectors(restW, want);
+      if (ang > PONY.maxAngle) dq.slerp(new THREE.Quaternion(), 1 - PONY.maxAngle / ang);
+      // world rotation dq, in the head's frame
+      headQi.copy(headQ).invert();
+      bone.quaternion.copy(headQi).multiply(dq).multiply(headQ);
+    },
+  };
+}

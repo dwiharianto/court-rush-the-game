@@ -1277,9 +1277,36 @@ test('doubles: four players, partners serve in turn, the right player receives',
     g.events.length = 0;
   }
   assert.ok(games >= 6, 'a set was played');
-  assert.deepEqual(servers.slice(0, 8), [0, 1, 2, 3, 0, 1, 2, 3], 'serve order: you, them, your partner, their partner');
+  const n = Math.min(8, servers.length);
+  assert.ok(n >= 6, 'a service game each, and more');
+  assert.deepEqual(servers.slice(0, n), [0, 1, 2, 3, 0, 1, 2, 3].slice(0, n), 'serve order: you, them, your partner, their partner');
   assert.equal(hitters.size, 4, 'everyone plays');
   assert.ok(volleys > 10, 'net play');
+});
+
+test('doubles: partners meet between points and touch hands', () => {
+  const rng = seededRng(6);
+  const g = createGame({ difficulty: 'normal', rng, doubles: true });
+  const bot = createBot('solid', rng);
+  g.start();
+  const huddles = [0, 0];
+  let points = 0;
+  for (let i = 0; i < 60 * 60 * 20 && points < 12; i++) {
+    g.step(BALL.fixedDt, bot.think(g));
+    for (const e of g.events) {
+      if (e.type === 'point') points++;
+      if (e.type === 'huddle') {
+        huddles[e.side]++;
+        const a = g.players[e.a], b = g.players[e.b];
+        assert.equal(a.side, b.side, 'partners');
+        assert.ok(Math.hypot(a.x - b.x, a.z - b.z) < 1.45, 'side by side');
+        assert.equal(g.state, 'pointOver');
+      }
+    }
+    g.events.length = 0;
+  }
+  // (the other pair less often: their player sometimes goes for a towel instead)
+  assert.ok(huddles[0] >= 8 && huddles[1] >= 4, `both pairs meet after points (${huddles})`);
 });
 
 test('doubles: partners keep apart and share the court', () => {

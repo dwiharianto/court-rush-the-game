@@ -82,7 +82,7 @@ const EXPRESSIONS = {
 
 function readTarget(path) {
   const out = [];
-  for (const line of readFileSync(join(SRC, 'targets/macrodetails', path), 'utf8').split('\n')) {
+  for (const line of readFileSync(join(SRC, 'targets', path.includes('/') && !path.startsWith('height') && !path.startsWith('proportions') ? path : `macrodetails/${path}`), 'utf8').split('\n')) {
     if (!line || line[0] === '#') continue;
     const [i, x, y, z] = line.trim().split(/\s+/).map(Number);
     out.push([i, x, y, z]);
@@ -138,14 +138,17 @@ function partOfBone(n) {
 // ------------------------------------------------------------------ build one body
 // shape: weights for the macro targets (see the MakeHuman macro modifier maths:
 // young age, equal ethnic mix, extra muscle and height, ideal proportions).
-function build(gender, { muscle, height, targetHeight }) {
+function build(gender, { muscle, lean, height, targetHeight, shape }) {
   const { V: V0, VT, faces, faceUV } = readObj();
   const V = V0.map((v) => v.slice());
   const apply = (path, w) => { for (const [i, x, y, z] of readTarget(path)) { V[i][0] += x * w; V[i][1] += y * w; V[i][2] += z * w; } };
   for (const e of ['african', 'asian', 'caucasian']) apply(`${e}-${gender}-young.target`, 1 / 3);
-  apply(`universal-${gender}-young-maxmuscle-averageweight.target`, muscle);
+  // muscle, some of it lean (less body fat): a pro's build
+  apply(`universal-${gender}-young-maxmuscle-averageweight.target`, muscle * (1 - lean));
+  apply(`universal-${gender}-young-maxmuscle-minweight.target`, muscle * lean);
   apply(`height/${gender}-young-averagemuscle-averageweight-maxheight.target`, height);
   apply(`proportions/${gender}-young-averagemuscle-averageweight-idealproportions.target`, 1);
+  for (const [t, w] of Object.entries(shape)) apply(`${t}.target`, w);
 
   const joint = (name) => {
     const idx = skel.joints[name];
@@ -261,7 +264,9 @@ function build(gender, { muscle, height, targetHeight }) {
       m.set(k, (m.get(k) || 0) + w);
     }
   }
-  function fitGarment(file) {
+  // ease(p): how much of the garment's offset from the body to keep at p (metres), 1 as
+  // made; less fits it closer to the body
+  function fitGarment(file, ease = null) {
     const { meta, arrays: A } = readPack(file);
     const nv = meta.vertexCount;
     const sc = (meta.scale || []).map(([a, b, d], ax) => (d ? Math.abs(V[a][ax] - V[b][ax]) / d : 1));
@@ -276,7 +281,8 @@ function build(gender, { muscle, height, targetHeight }) {
         // fitting weights can be negative (extrapolation); skinning blends only the positive part
         for (const [bi, bw] of boneW.get(r) || []) m.set(bi, (m.get(bi) || 0) + bw * Math.max(0, w));
       }
-      for (let c = 0; c < 3; c++) p[c] += A.offsets[i * 3 + c] * (sc[c] ?? 1);
+      const k = ease ? ease(tx(p)) : 1;
+      for (let c = 0; c < 3; c++) p[c] += A.offsets[i * 3 + c] * (sc[c] ?? 1) * k;
       fitted.push(tx(p));
       skin.push([...m.entries()].filter(([, w]) => w > 1e-6).sort((a, b) => b[1] - a[1]).slice(0, 4));
     }
@@ -383,11 +389,14 @@ function build(gender, { muscle, height, targetHeight }) {
   if (!PREVIEW) {
     const SUIT = 'male_casualsuit06';
     const suitItem = catalog.outfits.find((it) => it.id === SUIT);
-    const suit = fitGarment(`outfit_${SUIT}.pack`).arrays;
+    // a performance top fits close to the body, easing out a little toward the hem;
+    // the shorts a touch trimmer than the jeans they are cut from
+    const clamp01 = (v) => Math.min(1, Math.max(0, v));
+    const suitTee = fitGarment(`outfit_${SUIT}.pack`, (p) => 0.4 + 0.4 * clamp01((hipY + 0.16 - p[1]) / 0.22)).arrays;
+    const suit = fitGarment(`outfit_${SUIT}.pack`, () => 0.85).arrays;
     for (const t of [suitItem.material.normal]) if (t) copyFileSync(join(ARA, 'textures', t), join(gdir, 'textures', t));
     const kneeY = B['lowerleg01.L'].head[1], armX = Math.abs(B['upperarm01.L'].head[0]);
-    const g0 = splitPieces(suit); // [tee, jeans]
-    const tee = g0[0], jeans = g0[1];
+    const tee = splitPieces(suitTee)[0], jeans = splitPieces(suit)[1];
     // a plain patch of the tee (the middle of the back) for the shorts and skirt
     const patch = (() => {
       let su = 0, sv = 0, k = 0;
@@ -409,6 +418,9 @@ function build(gender, { muscle, height, targetHeight }) {
       return out;
     };
     const teeHem = (() => { let m = Infinity; for (let i = 0; i < tee.position.length / 3; i++) if (Math.abs(tee.position[i * 3]) < armX * 0.8) m = Math.min(m, tee.position[i * 3 + 1]); return m; })();
+    // contrast trim: collar, cuffs or armholes, and side panels on the top; a waistband and
+    // side stripes on the shorts; the waistband and hem of a skirt
+    const neck = [(b) => b[1] > shoulderY - 0.08 && Math.abs(b[0]) < armX - 0.04, 0.017];
     const write = (id, pieces, hidden) => {
       const g = mergeGarments(pieces);
       g.hidden = new Uint16Array(hidden);
@@ -421,22 +433,28 @@ function build(gender, { muscle, height, targetHeight }) {
       const cut = kneeY + 0.075;
       const shorts = clipGarment(jeans, (p) => p[1] - cut);
       projectUV(shorts);
-      write('tennis-shorts', [[tee, 0], [shorts, 1]],
+      write('tennis-shorts', [
+        [tee, 0, trimZones(tee, { edges: [neck, [(b) => Math.abs(b[0]) > armX + 0.02, 0.02]] })],
+        [shorts, 1, trimZones(shorts, { top: 0.035, bottom: 0.022 })]],
         covered((x, y) => y > cut + 0.02));
     }
     // tank, undershorts and pleated skirt
     {
       const armCut = armX - 0.025;
-      const tank = clipGarment(tee, (p) => armCut - Math.abs(p[0]));
       // ball shorts under the skirt, in its colour, ending just above its hem
       const waistY = Math.min(teeHem + 0.035, hipY + 0.1), hemY = hipY - 0.23;
+      // the tank fits close all the way down and is tucked into the skirt
+      const snug = splitPieces(fitGarment(`outfit_${SUIT}.pack`, (p) => 0.12 + 0.28 * clamp01((p[1] - waistY + 0.02) / 0.16)).arrays)[0];
+      const tank = clipGarment(clipGarment(snug, (p) => armCut - Math.abs(p[0])), (p) => p[1] - (waistY - 0.02));
       const underCut = hemY + 0.05;
-      const under = clipGarment(jeans, (p) => p[1] - underCut);
+      const under = clipGarment(clipGarment(jeans, (p) => p[1] - underCut), (p) => waistY - 0.03 - p[1]); // hidden under the skirt's waist
       projectUV(under);
       const skirt = makeSkirt({ waistY, hemY, under, body: position, part, P: PART, root: boneIndex.get('root'),
         thighL: boneIndex.get('upperleg01.L'), thighR: boneIndex.get('upperleg01.R') });
       projectUV(skirt);
-      write('tennis-skirt', [[tank, 0], [under, 1], [skirt, 2]],
+      write('tennis-skirt', [
+        [tank, 0, trimZones(tank, { edges: [neck, [(b) => Math.abs(b[0]) > armCut - 0.04 && b[1] > hipY + 0.2, 0.014]] })],
+        [under, 1], [skirt, 2, trimZones(skirt, { top: 0.03, bottom: 0.02 })]],
         covered((x, y) => y > underCut + 0.02 && (y < hipY + 0.15 || Math.abs(x) < armCut - 0.015)));
     }
   }
@@ -569,11 +587,12 @@ function clipGarment(A, f) {
 // one garment from several, each with its piece number
 function mergeGarments(list) {
   const nv = list.reduce((a, [g]) => a + g.position.length / 3, 0);
-  const out = { position: new Float32Array(nv * 3), uv: new Float32Array(nv * 2), skinIndex: new Uint8Array(nv * 4), skinWeight: new Uint8Array(nv * 4), piece: new Uint8Array(nv) };
+  const out = { position: new Float32Array(nv * 3), uv: new Float32Array(nv * 2), skinIndex: new Uint8Array(nv * 4), skinWeight: new Uint8Array(nv * 4), piece: new Uint8Array(nv), trimD: new Float32Array(nv).fill(1) };
   const index = [];
   let at = 0;
-  for (const [g, piece] of list) {
+  for (const [g, piece, trim] of list) {
     const n = g.position.length / 3;
+    if (trim) out.trimD.set(trim, at);
     out.position.set(g.position, at * 3); out.uv.set(g.uv, at * 2);
     out.skinIndex.set(g.skinIndex, at * 4); out.skinWeight.set(g.skinWeight, at * 4);
     out.piece.fill(piece, at, at + n);
@@ -581,6 +600,57 @@ function mergeGarments(list) {
     at += n;
   }
   out.index = nv > 65535 ? new Uint32Array(index) : new Uint16Array(index);
+  return out;
+}
+// Where a garment piece takes its contrast colour, as a distance in metres from the trim's
+// edge (negative inside it; the game draws the edge per pixel, so it stays crisp on a
+// coarse mesh), from the piece's rest shape: within `width` of chosen open edges (edges[i] = [which boundary points, width]),
+// the top or bottom band, and side panels (a strip down the outer side, below yMax and
+// inside |x| < xMax, measured against the piece's own outline slice by slice).
+function trimZones(g, { edges = [], top = 0, bottom = 0, side = null }) {
+  const P = g.position, n = P.length / 3, out = new Float32Array(n);
+  const at = (i) => [P[i * 3], P[i * 3 + 1], P[i * 3 + 2]];
+  // open edges: edges used by one triangle, with copies along texture seams welded
+  const ids = new Map(), w = new Int32Array(n);
+  for (let i = 0; i < n; i++) { const k = at(i).map((v) => v.toFixed(4)).join(); if (!ids.has(k)) ids.set(k, i); w[i] = ids.get(k); }
+  const count = new Map();
+  for (let t = 0; t < g.index.length; t += 3) for (let k = 0; k < 3; k++) {
+    const a = w[g.index[t + k]], b = w[g.index[t + (k + 1) % 3]];
+    const key = a < b ? `${a},${b}` : `${b},${a}`;
+    count.set(key, (count.get(key) || 0) + 1);
+  }
+  const open = new Set();
+  for (const [key, c] of count) if (c === 1) for (const v of key.split(',')) open.add(+v);
+  const rims = edges.map(([pick, width]) => [[...open].map(at).filter(pick), width]);
+  let minY = Infinity, maxY = -Infinity;
+  for (let i = 0; i < n; i++) { minY = Math.min(minY, P[i * 3 + 1]); maxY = Math.max(maxY, P[i * 3 + 1]); }
+  // the outline, in 2 cm slices: the widest |x| and the middle front to back
+  const slices = new Map();
+  if (side) for (let i = 0; i < n; i++) {
+    const [x, y, z] = at(i);
+    if (Math.abs(x) >= side.xMax) continue;
+    const s = Math.round(y / 0.02);
+    const e = slices.get(s) || { xm: 0, z: 0, n: 0 };
+    e.xm = Math.max(e.xm, Math.abs(x)); e.z += z; e.n++;
+    slices.set(s, e);
+  }
+  for (let i = 0; i < n; i++) {
+    const p = at(i);
+    let d = 1;
+    if (top) d = Math.min(d, maxY - top - p[1]);
+    if (bottom) d = Math.min(d, p[1] - minY - bottom);
+    for (const [pts, width] of rims) {
+      let m = Infinity;
+      for (const b of pts) m = Math.min(m, Math.hypot(p[0] - b[0], p[1] - b[1], p[2] - b[2]));
+      d = Math.min(d, m - width);
+    }
+    if (side && Math.abs(p[0]) < side.xMax) {
+      const e = slices.get(Math.round(p[1] / 0.02));
+      // the outer half of the outline only (not between the legs), and only below yMax
+      if (e && Math.abs(p[0]) > 0.5 * e.xm) d = Math.min(d, Math.max(Math.abs(p[2] - e.z / e.n) - side.width, p[1] - side.yMax));
+    }
+    out[i] = d;
+  }
   return out;
 }
 // A pleated tennis skirt: rings from the waist to the hem following the outline of the
@@ -644,5 +714,21 @@ function makeSkirt({ waistY, hemY, under, body, part, P, root, thighL, thighR })
 const KIT = ['shoes05', 'short02', 'ponytail01', 'afro01'];
 const GARMENTS = { male: KIT, female: KIT };
 
-build('male', { muscle: 0.4, height: 0.3, targetHeight: 1.86 });
-build('female', { muscle: 0.3, height: 0.2, targetHeight: 1.74 });
+// Tennis players' builds: broad shoulders and a V-shaped back, strong legs and calves,
+// a trim waist, and a racket arm (the right) visibly stronger than the other.
+build('male', { muscle: 0.8, lean: 0.4, height: 0.3, targetHeight: 1.86, shape: {
+  'measure/measure-shoulder-dist-incr': 0.35, 'torso/torso-vshape-incr': 0.4, 'torso/torso-muscle-dorsi-incr': 0.3,
+  'torso/torso-muscle-pectoral-incr': 0.2, 'measure/measure-waist-circ-decr': 0.2, 'measure/measure-neck-circ-incr': 0.3,
+  'armslegs/l-upperarm-muscle-incr': 0.3, 'armslegs/r-upperarm-muscle-incr': 0.45,
+  'armslegs/l-lowerarm-muscle-incr': 0.25, 'armslegs/r-lowerarm-muscle-incr': 0.55,
+  'armslegs/l-upperleg-muscle-incr': 0.35, 'armslegs/r-upperleg-muscle-incr': 0.35,
+  'armslegs/l-lowerleg-muscle-incr': 0.45, 'armslegs/r-lowerleg-muscle-incr': 0.45,
+} });
+build('female', { muscle: 0.6, lean: 0.45, height: 0.2, targetHeight: 1.74, shape: {
+  'measure/measure-shoulder-dist-incr': 0.15, 'torso/torso-vshape-incr': 0.15, 'torso/torso-muscle-dorsi-incr': 0.15,
+  'measure/measure-waist-circ-decr': 0.2,
+  'armslegs/l-upperarm-muscle-incr': 0.2, 'armslegs/r-upperarm-muscle-incr': 0.3,
+  'armslegs/l-lowerarm-muscle-incr': 0.15, 'armslegs/r-lowerarm-muscle-incr': 0.35,
+  'armslegs/l-upperleg-muscle-incr': 0.25, 'armslegs/r-upperleg-muscle-incr': 0.25,
+  'armslegs/l-lowerleg-muscle-incr': 0.35, 'armslegs/r-lowerleg-muscle-incr': 0.35,
+} });

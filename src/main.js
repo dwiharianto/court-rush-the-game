@@ -86,6 +86,7 @@ export function createGame(options = {}) {
   let cpuServeError = 0;
   let tossVy = TOSS_VY, tossOff = 0; // this toss: launch speed, and how far it strayed from the ideal spot
   let afterPause = 'serve'; // what follows the pointOver pause
+  let huddle = null; // doubles: partners meeting between points
   let sitDue = null; // after the pause: 'changeover' or 'set' (to the benches), or null
   let brk = null; // the changeover in progress: { kind, phase: 'out' | 'sit' | 'back', t, sit }
   let ballGames = 0; // games played with the balls in play (new balls: NEW_BALLS)
@@ -268,6 +269,7 @@ export function createGame(options = {}) {
       setAction(p, p === server ? 'serveReady' : 'ready');
     }
     if (brains) brains.reset();
+    huddle = null;
     ball.visible = true;
     ball.inPlay = false;
     ball.isServe = false;
@@ -667,6 +669,9 @@ export function createGame(options = {}) {
     g.state = 'pointOver';
     g.timer = match.over ? RALLY.matchOverDelay : sitDue ? RALLY.sitDelay : result.ends ? RALLY.changeoverDelay : RALLY.pointDelay;
     afterPause = match.over ? 'matchOver' : 'serve';
+    // doubles: partners meet between points (a low five, or a word after a lost one)
+    huddle = doubles && !match.over ? { won: winner, done: [false, false] } : null;
+    if (huddle && !sitDue) g.timer += DOUBLES.huddle;
     // after a long rally the CPU may walk back for its towel (its own random stream: play is unchanged)
     const cpu = players[1];
     if (!match.over && !sitDue && (g.rallyHits >= TOWEL.rally || (cpu.sweat > TOWEL.sweat && g.rallyHits >= 5)) && lookRng() < TOWEL.chance) {
@@ -705,10 +710,10 @@ export function createGame(options = {}) {
 
   // ------------------------------------------------------------ changeovers
   // a walking step toward a spot; true once there
-  function walkTo(p, tx, tz, dt) {
+  function walkTo(p, tx, tz, dt, speed = CHANGEOVER.walkSpeed) {
     const dx = tx - p.x, dz = tz - p.z, d = Math.hypot(dx, dz);
     if (d < 0.04) { p.vx = p.vz = 0; return true; }
-    const sp = Math.min(CHANGEOVER.walkSpeed, d * 2.5 + 0.4);
+    const sp = Math.min(speed, d * 2.5 + 0.4);
     const k = Math.min(1, sp * dt / d);
     p.vx = (dx / d) * sp; p.vz = (dz / d) * sp;
     p.x += dx * k; p.z += dz * k;
@@ -1027,9 +1032,30 @@ export function createGame(options = {}) {
   function stepCpu(dt) {
     for (const p of players) if (p.idx !== 0) stepCpuPlayer(p, dt);
   }
+  // Between points in doubles partners come together: your partner walks over to you,
+  // the CPU pair meet halfway. Once side by side they touch hands (an event for the view).
+  function huddleWalk(cpu, dt) {
+    if (!huddle || cpu.towel || cpu.action !== 'ready' || huddle.done[cpu.side]) return false;
+    const mate = mateOf(cpu);
+    if (mate.action !== 'ready' && mate.action !== 'serveReady') return false;
+    let ux = cpu.x - mate.x, uz = cpu.z - mate.z;
+    const d = Math.hypot(ux, uz) || 1;
+    ux /= d; uz /= d;
+    const gap = DOUBLES.huddleGap;
+    // with you, your partner comes all the way; two CPUs meet in the middle
+    const k = mate.idx === 0 ? 1 : 0.5;
+    const tx = mate.x + ux * (gap + (d - gap) * (1 - k)), tz = mate.z + uz * (gap + (d - gap) * (1 - k));
+    walkTo(cpu, tx, tz, dt, DOUBLES.huddleSpeed);
+    if (Math.hypot(cpu.x - mate.x, cpu.z - mate.z) < gap + 0.2 && (mate.idx === 0 || cpu.idx < mate.idx)) {
+      huddle.done[cpu.side] = true;
+      events.push({ type: 'huddle', side: cpu.side, a: cpu.idx, b: mate.idx, won: huddle.won === cpu.side });
+    }
+    return true;
+  }
   function stepCpuPlayer(cpu, dt) {
     const serving = serverP() === cpu;
     if (g.state === 'menu' || g.state === 'matchOver') { drive(cpu, 0, 0, 0, dt); return; }
+    if (g.state === 'pointOver' && huddleWalk(cpu, dt)) return;
     if (g.state === 'serveReady' || g.state === 'toss') {
       cpu.vx = cpu.vz = 0;
       if (serving) {
@@ -1609,6 +1635,7 @@ async function boot() {
     const mate = views[side + 2];
     if (mate && Math.random() < 0.7) mate.emote(name === 'throw' ? 'dejected' : name);
   }
+  let cordThisPoint = false; // the ball clipped the net cord in this point
   function reactToPoint(e) {
     const w = e.winner, l = 1 - w;
     lostRun[l]++; lostRun[w] = 0;
@@ -1640,8 +1667,10 @@ async function boot() {
       let pThrow = (e.reason === 'doubleFault' ? 0.08 : 0.02) + (e.game ? 0.07 : 0) + (lostRun[l] >= 4 ? 0.06 : 0);
       if (l === 0) pThrow *= 0.6; // your player keeps a slightly cooler head
       const r = Math.random();
-      le = r < pThrow ? 'throw' : r < 0.5 ? 'knees' : r < 0.7 ? 'dejected' : null;
-    } else if (big) le = Math.random() < 0.5 ? 'dejected' : 'knees';
+      le = r < pThrow ? 'throw' : r < 0.4 ? 'knees' : r < 0.55 ? 'hips' : r < 0.7 ? 'dejected' : null;
+    } else if (cordThisPoint && erred === -1) le = Math.random() < 0.6 ? 'shrug' : null; // lost on a net cord: what can you do
+    else if (big) le = Math.random() < 0.5 ? 'dejected' : 'knees';
+    else if (erred === -1 && game.players[l].mood > -0.3 && Math.random() < 0.14) le = 'applaud'; // a fine winner, acknowledged
     else le = Math.random() < 0.2 + down * 0.4 ? (down > 0.5 && Math.random() < 0.6 ? 'dejected' : 'knees') : null;
     if (!le && down > 0.6 && Math.random() < 0.5) le = 'dejected';
     clearTimeout(reactTimer);
@@ -2071,6 +2100,7 @@ async function boot() {
           hud.showMessage('REPLAY THE POINT', e.serveNumber === 2 ? 'SECOND SERVE' : 'FIRST SERVE', 1.6);
           break;
         case 'netCord':
+          cordThisPoint = true;
           audio.play('cord', { x: e.x, z: 0 });
           hud.showCall('NET CORD');
           say('netCord', 0.6, 0.35);
@@ -2091,7 +2121,18 @@ async function boot() {
           saidTired = [-1, -1]; streak = { side: -1, n: 0 };
           openPending = true; // the opening, as soon as the voices are ready
           break;
+        case 'huddle': {
+          // doubles partners side by side between points: turn to each other and touch hands
+          const a = game.players[e.a], b = game.players[e.b];
+          const turnTo = (p, q) => { const t = Math.atan2(q.x - p.x, q.z - p.z) - p.facing; return Math.atan2(Math.sin(t), Math.cos(t)); };
+          for (const [p, q] of [[a, b], [b, a]]) {
+            const v = views[p.idx];
+            if (v && (!v.emoting || v.emoting === 'fist')) v.emote('five', { turn: turnTo(p, q), won: e.won });
+          }
+          break;
+        }
         case 'serveReady':
+          cordThisPoint = false;
           clearTimeout(reactTimer);
           for (const v of views) if (v) v.endEmote(); // racket back in hand for the next point
           showScore();
@@ -2297,6 +2338,12 @@ async function boot() {
     game.players.forEach((p, i) => between(p, prevP[i], alpha, drawP[i]));
     // while a cutscene holds play the players stand still (their reactions need that)
     if (cut.holding) for (const d of drawP) { d.vx = 0; d.vz = 0; d.slide = null; }
+    // where the ball is, for the players' eyes
+    {
+      const b = game.ball, st = game.state;
+      const lookOn = b.visible !== false && (st === 'rally' || st === 'toss' || st === 'serveReady');
+      for (const d of drawP) { d.lookOn = lookOn; d.lookX = b.x; d.lookY = b.y; d.lookZ = b.z; }
+    }
     if (!replaying) game.players.forEach((p, i) => { if (views[i]) views[i].update(dt, drawP[i]); });
     // when a point (or a fault) ends, that ball becomes a dead ball for the ball kids
     // to fetch; the next serve uses a fresh one

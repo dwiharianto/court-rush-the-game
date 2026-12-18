@@ -1059,6 +1059,40 @@ export const EMOTES = {
     p.lShX = 2.3 * u; p.lShZ = 0.6 * u; p.lElbow = 2.5 * u; p.rShX = -0.4 + 2.7 * u; p.rShZ = 0.6 * u; p.rElbow = 0.1 + 2.4 * u;
     p.headY = t > 1.1 && t < 2.3 ? 0.25 * Math.sin((t - 1.1) * 6) : 0;
   } },
+  // racket applause for the other side's winner: racket up, the free hand patting the strings
+  applaud: { dur: 1.7, pose(p, t) {
+    const u = Math.min(ease(t / 0.25), ease((1.7 - t) / 0.35)), pat = Math.max(0, Math.sin((t - 0.3) * 17)) * (t > 0.3 && t < 1.3 ? 1 : 0);
+    p.rShX = 0.3 * u; p.rShZ = 0.1; p.rElbow = 1.95 * u;
+    p.lShX = 1.15 * u; p.lShZ = -0.12 * u; p.lElbow = (0.95 - 0.3 * pat) * u;
+    p.headX = 0.1 + 0.08 * pat; p.torsoX = 0.08;
+  } },
+  // hands on the hips, a look down and a slow shake of the head
+  hips: { dur: 2.2, pose(p, t) {
+    const u = Math.min(ease(t / 0.3), ease((2.2 - t) / 0.45));
+    p.lShX = -0.5 * u; p.lShZ = 0.8 * u; p.lElbow = 1.95 * u;
+    p.rShX = -0.5 * u; p.rShZ = 0.75 * u; p.rElbow = 1.85 * u;
+    p.torsoX = 0.12 * u; p.headX = 0.35 * u; p.lHipZ += 0.06 * u; p.rHipZ += 0.06 * u;
+    p.headY = t > 0.5 && t < 1.8 ? 0.22 * Math.sin((t - 0.5) * 5) : 0;
+  } },
+  // a shrug: open hands, shoulders up, what can you do
+  shrug: { dur: 1.5, pose(p, t) {
+    const u = Math.min(ease(t / 0.3), ease((1.5 - t) / 0.4)), up = Math.sin(clamp((t - 0.15) / 0.9, 0, 1) * Math.PI);
+    p.lShX = 0.35 * u; p.lShZ = 0.45 * u; p.lElbow = 1.45 * u;
+    p.rShX = 0.3 * u; p.rShZ = 0.35 * u; p.rElbow = 1.2 * u;
+    p.torsoX = -0.04 * u; p.headX = -0.08 * up; p.headY = 0.15 * up; p.lift = 0.015 * up;
+  } },
+  // doubles: turn to your partner (o.turn, radians, positive to the left) and touch hands;
+  // a firm low five after a won point, a quick, quiet one after a lost point
+  five: { dur: 1.5, pose(p, t, o = {}) {
+    const turn = clamp(o.turn || 0, -1.6, 1.6), soft = o.won ? 1 : 0.6;
+    const u = Math.min(ease(t / 0.35), ease((1.5 - t) / 0.4));
+    const hit = Math.sin(clamp((t - 0.3) / 0.55, 0, 1) * Math.PI); // the hand out and back
+    p.hipsYaw = 0.5 * turn * u; p.torsoY = 0.4 * turn * u; p.headY = 0.15 * turn * u;
+    crouch(p, 0.25);
+    p.lShX = (0.35 + 0.6 * hit * soft) * u; p.lShZ = 0.1 * u; p.lElbow = (1.2 - 0.55 * hit) * u;
+    p.rShX = 0.3; p.rShZ = 0.12; p.rElbow = 0.5;
+    p.torsoX = 0.15; p.headX = 0.1;
+  } },
 };
 
 // the face that goes with each reaction (morph weights by name; t: seconds into it)
@@ -1071,6 +1105,10 @@ const EMOTE_FACE = {
   dejected: () => ({ sad: 1 }),
   headInHands: () => ({ sad: 1, grimace: 0.25 }),
   throw: (t) => (t < 0.62 ? { shout: 0.9, grimace: 0.4 } : { grimace: 0.7, sad: 0.45 }),
+  applaud: () => ({ smile: 0.35 }),
+  hips: () => ({ grimace: 0.35, sad: 0.35 }),
+  shrug: () => ({ smile: 0.25, sad: 0.25 }),
+  five: () => ({ smile: 0.6 }),
 };
 
 // ---------------------------------------------------------------- personal style
@@ -1126,6 +1164,21 @@ const FIDGETS = {
     const u = Math.min(ease(t / 0.45), ease((1.9 - t) / 0.5));
     p.headX -= 0.45 * u; p.headY += 0.25 * Math.sin(t * 1.6) * u; p.torsoX -= 0.08 * u;
     p.lShX -= 0.1 * u; p.rShX -= 0.05 * u;
+  } },
+  // the free hand pushes the hair back off the forehead
+  hair: { dur: 1.3, pose(p, t) {
+    const u = Math.min(ease(t / 0.3), ease((1.3 - t) / 0.35)), tug = Math.max(0, Math.sin((t - 0.35) * 9)) * (t > 0.35 && t < 0.9 ? 1 : 0);
+    p.lShX += (1.35 - p.lShX) * u; p.lShZ += (-0.95 - p.lShZ) * u; p.lElbow += (1.75 - 0.25 * tug - p.lElbow) * u;
+    p.rShZ += 0.08 * tug * u; p.headY -= 0.25 * u; p.headX += 0.12 * u;
+    p.lGrip = 1 - u; p.lThroat = 1 - u;
+  } },
+  // a spin of the racket in the hand
+  twirl: { dur: 1.4, pose(p, t) {
+    const u = Math.min(ease(t / 0.25), ease((1.4 - t) / 0.3)), spin = clamp((t - 0.25) / 0.8, 0, 1);
+    p.rShX += (0.55 - p.rShX) * u; p.rShZ += (0.1 - p.rShZ) * u; p.rElbow += (1.35 - p.rElbow) * u;
+    p.rWristY += (1 - Math.cos(spin * Math.PI)) * Math.PI * 2 * u; // two full turns, easing in and out
+    p.headX += 0.2 * u;
+    p.rkW *= 1 - u; p.lGrip = 1 - u; p.lThroat = 1 - u;
   } },
   // up on the toes, staying lively
   toes: { dur: 1.8, pose(p, t) {
@@ -1194,7 +1247,9 @@ export function createCharacter(options = {}) {
   let actionBlend = 0;
   let held = null;
   // the reaction in progress, and a racket thrown to the ground
-  let emote = null, emoteT = 0, onEmoteEvent = null;
+  let emote = null, emoteT = 0, onEmoteEvent = null, emoteOpts = {};
+  // eyes on the ball: how much the head follows it, and where it is turned
+  let gazeW = 0, gazeX = 0, gazeY = 0;
   // the face: current expression weights, and the blink clock
   const face = { smile: 0, shout: 0, grimace: 0, sad: 0, blink: 0 };
   let blinkIn = 1 + Math.random() * 3, blinkT = 1;
@@ -1564,7 +1619,7 @@ export function createCharacter(options = {}) {
       if (acting || speed > 1.6 || emoteT >= E.dur) emote = null;
       else {
         copyPose(emotePose, out);
-        E.pose(emotePose, emoteT);
+        E.pose(emotePose, emoteT, emoteOpts);
         // the free hand leaves the racket and the racket stops aiming
         emotePose.lGrip = 0; emotePose.lThroat = 0; emotePose.rkW = 0;
         const env = Math.min(ease(emoteT / 0.18), ease((E.dur - emoteT) / 0.45));
@@ -1614,6 +1669,23 @@ export function createCharacter(options = {}) {
         fidgetIn = 2.5 + Math.random() * 3;
       }
     } else fidgetIn = Math.max(fidgetIn, 0.8);
+
+    // Eyes on the ball: standing, moving and between strokes the head turns to follow it
+    // (during a stroke the captured motion keeps the head as it was recorded)
+    const watch = s.lookOn && !acting && !emote && !fidget && seatBlend < 0.05 && !walking && s.action !== 'towel' && s.action !== 'serveReady' && restBlend < 0.3;
+    gazeW = smooth(gazeW, watch ? 1 : 0, watch ? 5 : 8, dt);
+    if (gazeW > 0.001) {
+      const bodyYaw = s.facing + yaw + out.hipsYaw + out.torsoY;
+      const dx = s.lookX - s.x, dz = s.lookZ - s.z;
+      let a = Math.atan2(dx, dz) - bodyYaw;
+      a = Math.atan2(Math.sin(a), Math.cos(a));
+      const pitch = Math.atan2(s.lookY - 1.5, Math.hypot(dx, dz));
+      gazeY = smooth(gazeY, clamp(a, -1.25, 1.25), 10, dt);
+      gazeX = smooth(gazeX, clamp(-pitch - out.torsoX, -0.75, 0.6), 10, dt);
+      const w = gazeW * 0.85;
+      out.headY += (gazeY - out.headY) * w;
+      out.headX += (gazeX - out.headX) * w;
+    }
 
     // the face: a blink every few seconds, effort through a stroke, and the reaction's expression
     if (rig.setExpression) {
@@ -1753,7 +1825,7 @@ export function createCharacter(options = {}) {
     object3d: rig.object3d,
     setPose(name) { held = name; },
     // a reaction between points (EMOTES); endEmote() puts everything back for the next point
-    emote(name) { if (!EMOTES[name]) return; if (thrown) endEmote(); emote = name; emoteT = 0; },
+    emote(name, opts = {}) { if (!EMOTES[name]) return; if (thrown) endEmote(); emote = name; emoteT = 0; emoteOpts = opts; },
     endEmote,
     onEmoteEvent(fn) { onEmoteEvent = fn; },
     setRacketVisible(v) { if (rig.racket) rig.racket.visible = v; },

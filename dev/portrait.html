@@ -1,0 +1,36 @@
+<!doctype html><html><body style="margin:0;background:#888">
+<script type="module">
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { loadBodies, getBody, loadKit, getKit } from '../src/body.js';
+import { createCharacter } from '../src/human.js';
+await loadBodies(); await loadKit();
+const q=new URLSearchParams(location.search);
+const g=q.get('g')||'male';
+const W=1600,H=700;
+const r=new THREE.WebGLRenderer({antialias:true});r.setSize(W,H);r.shadowMap.enabled=true;r.toneMapping=THREE.ACESFilmicToneMapping;r.outputColorSpace=THREE.SRGBColorSpace;document.body.appendChild(r.domElement);
+const scene=new THREE.Scene();scene.background=new THREE.Color(0x7d93a6);
+scene.environment=new THREE.PMREMGenerator(r).fromScene(new RoomEnvironment(),0.04).texture;scene.environmentIntensity=0.5;
+scene.add(new THREE.HemisphereLight(0xdfefff,0x4a5a40,0.8));const dl=new THREE.DirectionalLight(0xfff4e0,2.6);dl.position.set(3,6,4);dl.castShadow=true;dl.shadow.mapSize.set(2048,2048);dl.shadow.camera.left=-3;dl.shadow.camera.right=3;dl.shadow.camera.top=3;dl.shadow.camera.bottom=-3;dl.shadow.bias=-0.0004;dl.shadow.normalBias=0.02;scene.add(dl);
+const gr=new THREE.Mesh(new THREE.PlaneGeometry(40,40),new THREE.MeshStandardMaterial({color:0x3b6fa0,roughness:0.9}));gr.rotation.x=-Math.PI/2;gr.receiveShadow=true;scene.add(gr);
+const kit={skin:+(q.get('skin')||0xd9a37c),hair:0x2a1d14,hairStyle:q.get('hs')||(g==='female'?'long':'short'),headwear:q.get('hw')||'none',headwearColor:0xffffff,
+ shirt:+(q.get('shirt')||0x2f9e58),shorts:+(q.get('shorts')||0xf2f2f2),shoes:0xf2f2f2,socks:0xffffff,bottoms:q.get('b')||(g==='female'?'skirt':'shorts'),wristbands:true,racketColor:0x1d1f24,gripColor:0xf0f0f0};
+const c=createCharacter({...kit,body:getBody(g),kit:getKit(g),styleSeed:'x'});scene.add(c.object3d);
+c.object3d.traverse(o=>{if(o.isMesh)o.castShadow=true;});
+const s={x:0,z:0,vx:0,vz:0,facing:0,action:q.get('act')||'ready',actionT:+(q.get('at')||0),slide:false,stamina:1,swing:{contactH:1,contactSide:0.75}};
+const T=+(q.get('t')||1.5);const vx=+(q.get('vx')||0),stopAt=+(q.get('stop')||99);
+if(q.get('look'))Object.assign(s,{lookOn:true,lookX:+q.get('look').split(',')[0],lookY:+q.get('look').split(',')[1],lookZ:+q.get('look').split(',')[2]});
+for(let t=0;t<T;t+=1/60){const want=t<stopAt?vx:0;s.vx+=(want-s.vx)*Math.min(1,6/60);s.x+=s.vx/60;c.update(1/60,s);}
+if(q.get('emote')){c.emote(q.get('emote'),{turn:+(q.get('turn')||0),won:true});const ET=+(q.get('et')||0.6);for(let t=0;t<ET;t+=1/60)c.update(1/60,s);}
+if(q.get('habit')){c.habit(q.get('habit'));const ET=+(q.get('et')||0.6);for(let t=0;t<ET;t+=1/60)c.update(1/60,s);}
+if(q.get('pair')){const c2=createCharacter({...kit,body:getBody(g),kit:getKit(g),styleSeed:'y'});scene.add(c2.object3d);const s2={...s,x:s.x+1.2};
+ for(let t=0;t<1.5;t+=1/60)c2.update(1/60,s2);c.emote('five',{turn:1.57,won:true});c2.emote('five',{turn:-1.57,won:true});
+ for(let t=0;t<+(q.get('et')||0.6);t+=1/60){c.update(1/60,s);c2.update(1/60,s2);}s.x+=0.6;}
+scene.updateMatrixWorld(true);
+const cam=new THREE.PerspectiveCamera(22,(W/4)/H,0.05,100);
+const views=[[0,1.0,6,0,0.95,0],[4,1.2,4.4,0,0.95,0],[0,1.1,-6,0,0.95,0],[0.35,1.5,1.5,0,1.47,0]];
+const fovs=[22,22,22,24];
+r.setScissorTest(true);
+views.forEach((v,i)=>{cam.fov=fovs[i];cam.updateProjectionMatrix();cam.position.set(v[0]+s.x,v[1],v[2]+s.z);cam.lookAt(v[3]+s.x,v[4],v[5]+s.z);const x0=i*W/4;r.setViewport(x0,0,W/4,H);r.setScissor(x0,0,W/4,H);r.render(scene,cam);});
+window.__done=true;
+</script></body></html>

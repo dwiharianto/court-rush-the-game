@@ -633,4 +633,7 @@ export const DOUBLES = {
   partnerSeat: 0.8, // the second player on a bench sits this much further along it
   yieldTime: 0.25, // your partner takes a ball only when it gets there this much sooner than you
   apart: 0.85, // partners never come closer than this (m)
+  huddle: 1.1, // extra seconds between points for partners to meet
+  huddleSpeed: 3.4, // m/s, a brisk walk over
+  huddleGap: 1.15, // how far apart partners stand to touch hands
 };
