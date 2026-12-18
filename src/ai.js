@@ -3,7 +3,7 @@
 // going out, and picks a target mostly away from the player with some error.
 // Its weaknesses are all difficulty settings: reaction time, movement and
 // recovery speed, reach, and errors that grow when it is stretched.
-import { AI, BALL, CONTACT, COURT, DIVE, SMASH, STAMINA, SWING, VOLLEY } from './config.js';
+import { AI, BALL, CONTACT, COURT, DIVE, FLAT, SMASH, STAMINA, SWING, VOLLEY } from './config.js';
 import { tiredness } from './rules.js';
 import { createBall, copyBall, stepBall, predictAtPlane } from './ball.js';
 
@@ -186,6 +186,8 @@ export function createAI(level, rng = Math.random) {
       else tx = (tx >= 0 ? 1 : -1) * (COURT.singlesHalf + AI.wideMiss * (0.5 + rng()));
     }
     if (kind === 'drive' && rng() < AI.sliceChance * (smart ? 0.5 : 1)) kind = 'slice';
+    // an attacking ball, now and then hit flat through the court
+    if (kind === 'drive' && (intent === 'attack' || intent === 'openCourt') && rng() < FLAT.cpuChance) { kind = 'flat'; speed *= FLAT.speed; }
     return { kind, tx, tz, speed, stretch, intent };
   }
 
@@ -205,6 +207,17 @@ export function createAI(level, rng = Math.random) {
     if (r < T.serveWide + T.serveT) return -out * T.firstAim;
     const center = boxX * COURT.singlesHalf / 2;
     return clamp((receiverX - center) / 1.35, -0.5, 0.5); // the body
+  }
+
+  // Which serve (SERVE_TYPES): a mix of big flat serves, slices out wide and the
+  // all-round serve; second serves mostly kick. A cannier CPU mixes them more.
+  function serveType(second) {
+    const S = AI.serveTypes;
+    const r = rng();
+    if (second) return r < S.secondKick * (0.5 + level.tactics) ? 'kick' : 'drive';
+    if (r < S.flat) return 'flat';
+    if (r < S.flat + S.slice * (0.5 + level.tactics)) return 'slice';
+    return 'drive';
   }
 
   // Called every game step. Returns where to run, how fast (fraction of top
@@ -270,5 +283,5 @@ export function createAI(level, rng = Math.random) {
     return out;
   }
 
-  return { think, serveAim, level, get weakSide() { return weakSide(); } };
+  return { think, serveAim, serveType, level, get weakSide() { return weakSide(); } };
 }

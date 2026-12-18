@@ -1,6 +1,6 @@
 // Game core (state machine and fixed-step update) plus the browser boot.
 // createGame() has no rendering or DOM in it, so tests can run it headless.
-import { WALLS, AI, AUDIO, BALL, CALLS, CONTACT, COURT, DEFAULT_SURFACE, DIVE, FOOTWORK, POWER, WIND, STAMINA, NAMES, SPIN, SURFACES, PLAYER, RALLY, SERVE, SERVE_ANIM, SHOT, SMASH, SWING, VOLLEY } from './config.js';
+import { WALLS, AI, AUDIO, BALL, CALLS, CONTACT, COURT, DEFAULT_SURFACE, DIVE, FLAT, FOOTWORK, POWER, WIND, STAMINA, NAMES, SPIN, SURFACES, PLAYER, RALLY, SERVE, SERVE_ANIM, SERVE_TYPES, SHOT, SMASH, SWING, VOLLEY } from './config.js';
 import { createBall, stepBall, planShot, predictAtPlane, lowerOverNet, copyBall } from './ball.js';
 import { createMatch, awardPoint, fault, scoreText, serveFromRight, inSingles, inServiceBox, lineMargin, serviceMargin, tiredness } from './rules.js';
 import { createAI } from './ai.js';
@@ -11,7 +11,7 @@ import { createCutscenes } from './cutscene.js';
 import { themeForEvent, DEFAULT_THEME } from './themes.js';
 import { Vector3 } from 'three';
 
-const NO_INPUT = { x: 0, y: 0, drive: false, slice: false, lob: false, challenge: false };
+const NO_INPUT = { x: 0, y: 0, drive: false, flat: false, slice: false, lob: false, challenge: false };
 const TOSS_VY = Math.sqrt(2 * BALL.gravity * (SERVE.tossApex - SERVE.tossY0));
 const TOSS_APEX_T = TOSS_VY / BALL.gravity; // ideal moment for the second press
 
@@ -317,7 +317,10 @@ export function createGame(options = {}) {
     let speed = human ? (perfect ? SERVE.perfectSpeed : SERVE.speed) : level.serveSpeed * (perfect ? 1.12 : 1);
     if (second) speed *= SERVE.secondFactor;
     speed *= 1 - SERVE.tossSlow * offToss;
-    if (s.kind === 'slice') speed *= SERVE.sliceFactor;
+    // the serve type (SERVE_TYPES): the HIT key plays the all-round serve
+    const type = s.kind === 'flat' ? 'flat' : s.kind === 'slice' ? 'slice' : s.kind === 'lob' || s.kind === 'kick' ? 'kick' : null;
+    const ST = type ? SERVE_TYPES[type] : null;
+    if (ST) speed *= ST.speed;
     speed *= 1 - STAMINA.shotLoss * tiredness(p);
     tire(p, STAMINA.serve);
     const pw = s.power;
@@ -329,13 +332,22 @@ export function createGame(options = {}) {
       wildZ = gauss() * POWER.serveDepth * wild;
     }
     const from = { x: ball.x, y: Math.max(1, ball.y), z: ball.z };
-    const lift = s.kind === 'slice' ? SPIN.serveSlice : second ? SPIN.secondServe : SPIN.serve;
-    const v = planShot(from, tx + wildX, -p.sign * (depth + wildZ), { speed, margin: SERVE.netMargin, lift });
+    const lift = ST ? ST.lift : second ? SPIN.secondServe : SPIN.serve;
+    // a slice serve curves away toward the sideline of the box
+    const side = ST && ST.side ? ST.side * Math.sign(boxX) * -p.sign : 0;
+    if (type === 'flat') {
+      // little margin: a touch more of the toss and timing error gets through
+      const k = perfect ? 0.5 : 1;
+      wildX += gauss() * ST.scatter * k;
+      wildZ += gauss() * ST.depth * k;
+    }
+    const v = planShot(from, tx + wildX, -p.sign * (depth + wildZ), { speed, margin: ST && ST.margin !== undefined ? ST.margin : SERVE.netMargin, lift, side });
     if (e > 0) v.vy -= over * SERVE.lateDrop;
     ball.y = from.y;
     ball.vx = v.vx; ball.vy = v.vy; ball.vz = v.vz;
-    ball.spin = s.kind === 'slice' ? 'slice' : 'flat';
+    ball.spin = type === 'slice' ? 'slice' : 'flat';
     ball.lift = lift;
+    ball.side = side;
     ball.bounces = 0;
     ball.lastHitter = p.side;
     ball.hitId++;
@@ -347,7 +359,7 @@ export function createGame(options = {}) {
     if (human) events.push({ type: 'timing', kind: perfect ? 'perfect' : e < 0 ? 'early' : 'late', error: e, serve: true });
     if (!second) stats.firstServes[p.side]++;
     stats.fastestServe[p.side] = Math.max(stats.fastestServe[p.side], Math.hypot(v.vx, v.vy, v.vz) * 3.6);
-    events.push({ type: 'hit', side: p.side, kind: 'serve', kmh: Math.hypot(v.vx, v.vy, v.vz) * 3.6 });
+    events.push({ type: 'hit', side: p.side, kind: 'serve', serveType: type || 'serve', kmh: Math.hypot(v.vx, v.vy, v.vz) * 3.6 });
   }
 
   // A serve that clips the net and still lands in the box is a let: replayed, no fault.
@@ -380,7 +392,7 @@ export function createGame(options = {}) {
     const bx = pr ? pr.x : ball.x;
     let hand = (bx - p.x) * p.right >= 0 ? 1 : -1; // 1 forehand, -1 backhand
     // a drive at a ball that will arrive high becomes an overhead smash
-    const smash = kind === 'smash' || (kind === 'drive' && !plan && pr !== null && pr.y >= SMASH.minHeight);
+    const smash = kind === 'smash' || ((kind === 'drive' || kind === 'flat') && !plan && pr !== null && pr.y >= SMASH.minHeight);
     if (smash) hand = 1;
     // near the net, a ball that will still be in the air at the hitting plane is volleyed
     const volley = !smash && kind !== 'smash' && ball.inPlay && !ball.isServe && ball.lastHitter !== p.side
@@ -424,10 +436,11 @@ export function createGame(options = {}) {
     const from = { x: ball.x, y: Math.max(SHOT.minContactHeight, ball.y), z: ball.z };
     // spin by shot: drives are topspin, slices and drop shots backspin, smashes flat
     const lift = kind === 'lob' ? SPIN.lob : kind === 'smash' ? SPIN.smash : kind === 'slice' ? SPIN.slice
-      : volley ? SPIN.volley : SPIN.drive * (speed >= SHOT.perfectSpeed ? 1.2 : 1);
+      : volley ? SPIN.volley : kind === 'flat' ? SPIN.flat : SPIN.drive * (speed >= SHOT.perfectSpeed ? 1.2 : 1);
     let opts;
     if (kind === 'lob') opts = { time: SHOT.lobTime, lift };
     else if (kind === 'smash') opts = { speed, margin: SMASH.netMargin, lift };
+    else if (kind === 'flat' && !volley) opts = { speed, margin: FLAT.margin, lift };
     else opts = { speed: kind === 'slice' ? speed * SHOT.sliceFactor : speed, lift };
     const v = planShot(from, tx, tz, opts);
     if (risky && kind !== 'lob' && kind !== 'smash') {
@@ -437,6 +450,7 @@ export function createGame(options = {}) {
     ball.vx = v.vx; ball.vy = v.vy; ball.vz = v.vz;
     ball.spin = kind === 'slice' ? 'slice' : 'flat';
     ball.lift = lift;
+    ball.side = 0;
     ball.bounces = 0;
     ball.lastHitter = p.side;
     ball.hitId++;
@@ -514,6 +528,7 @@ export function createGame(options = {}) {
     if (input.y > 0.3) depth = A.depthDeep;
     else if (input.y < -0.3) depth = A.depthShort;
     let speed = A.perfectSpeed;
+    const flat = kind === 'flat' && !smash && !volley;
     if (volley && kind === 'slice') { depth = VOLLEY.dropDepth; speed = VOLLEY.dropSpeed / SHOT.sliceFactor; }
     else if (!perfect) speed = smash ? SMASH.speed : volley ? VOLLEY.speed : SHOT.driveSpeed;
     if (!perfect) {
@@ -531,12 +546,20 @@ export function createGame(options = {}) {
       tx += gauss() * POWER.scatter * wild;
       depth += gauss() * POWER.depthSpread * wild;
     }
+    if (flat) {
+      // through the ball: faster, with less margin for error
+      speed *= FLAT.speed;
+      const k = perfect ? FLAT.calm : 1;
+      tx += gauss() * FLAT.scatter * k;
+      depth += gauss() * FLAT.depthSpread * k;
+    }
     speed *= fwSpeed;
     tx += fwScatter;
     depth *= 1 - FOOTWORK.depthLoss * miss;
     events.push({ type: 'timing', kind: perfect ? 'perfect' : e > 0 ? 'early' : 'late', error: e, smash, volley, power: pw, footwork: fw.label, quality: fw.q });
     // a mistimed shot can fly low and clip the tape
-    const risky = fwRisk || (!smash && ((!perfect && rng() < SHOT.netRiskChance * Math.min(1, Math.abs(e) / 0.1)) || rng() < POWER.netRisk * wild));
+    const risky = fwRisk || (!smash && ((!perfect && rng() < SHOT.netRiskChance * Math.min(1, Math.abs(e) / 0.1)) || rng() < POWER.netRisk * wild
+      || (flat && rng() < FLAT.netRisk * (perfect ? FLAT.calm : 1))));
     launch(p, tx, -p.sign * depth, kind, speed, volley, risky);
   }
 
@@ -753,7 +776,7 @@ export function createGame(options = {}) {
 
   function stepHuman(dt) {
     const human = players[0];
-    const press = input.drive ? 'drive' : input.slice ? 'slice' : input.lob ? 'lob' : null;
+    const press = input.drive ? 'drive' : input.flat ? 'flat' : input.slice ? 'slice' : input.lob ? 'lob' : null;
     const serving = match.server === 0;
     // which shot keys are held (scripted input has none: every press is a tap)
     const held = input.held || null;
@@ -822,7 +845,7 @@ export function createGame(options = {}) {
         if (g.state === 'serveReady') {
           holdBall(cpu);
           if (g.timer >= SERVE.cpuDelay) startToss();
-        } else if (cpu.action === 'toss' && tossOff <= SERVE.letDrop && g.timer >= g.tossApexTime + cpuServeError) startServeSwing('drive');
+        } else if (cpu.action === 'toss' && tossOff <= SERVE.letDrop && g.timer >= g.tossApexTime + cpuServeError) startServeSwing(ai.serveType(match.serveNumber === 2));
         // a toss gone astray: the CPU lets it drop and tosses again
       }
       return;
@@ -1543,6 +1566,7 @@ async function boot() {
     if (e.kind === 'serve' || e.kind === 'smash') chance = C[e.kind];
     else if (e.volley) chance = C.volley;
     else if (e.kind === 'slice' || e.kind === 'lob') chance = C[e.kind];
+    else if (e.kind === 'flat') chance = C.power;
     else chance = e.kmh >= 100 ? C.power : C.hit;
     if (Math.random() >= chance) return;
     const p = game.players[e.side];
@@ -1646,7 +1670,7 @@ async function boot() {
           if (e.kind === 'serve' && e.kmh >= 185) say('bigServe', 0.3, 0.5);
           world.setSpeed(e.kmh);
           audio.play('strike', {
-            kind: e.volley ? 'volley' : e.kind === 'drive' || e.kind === 'lob' ? 'hit' : e.kind,
+            kind: e.volley ? 'volley' : e.kind === 'drive' || e.kind === 'lob' || e.kind === 'flat' ? 'hit' : e.kind,
             power: e.kmh / 140, x: game.players[e.side].x, z: game.players[e.side].z,
           });
           maybeGrunt(e);
@@ -1825,7 +1849,7 @@ async function boot() {
   window.addEventListener('resize', resize);
   resize();
 
-  const frameInput = { x: 0, y: 0, drive: false, slice: false, lob: false, challenge: false, held: null };
+  const frameInput = { x: 0, y: 0, drive: false, flat: false, slice: false, lob: false, challenge: false, held: null };
   let last = performance.now();
   let acc = 0;
   let dustClock = 0;
@@ -1902,6 +1926,7 @@ async function boot() {
       if (!first) snapshot();
       // button presses are edges: only the first step of a frame sees them
       frameInput.drive = first && input.consume('drive');
+      frameInput.flat = first && input.consume('flat');
       frameInput.slice = first && input.consume('slice');
       frameInput.lob = first && input.consume('lob');
       frameInput.challenge = first && input.consume('challenge');

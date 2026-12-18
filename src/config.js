@@ -369,8 +369,30 @@ export const POWER = {
 
 // Spin of each shot, as a lift coefficient (see BALL.magnus): positive is topspin.
 export const SPIN = {
-  drive: 0.17, lob: 0.12, slice: -0.11, volley: -0.04, smash: 0.03,
-  serve: 0.04, secondServe: 0.14, serveSlice: 0.06,
+  drive: 0.17, lob: 0.12, slice: -0.11, volley: -0.04, smash: 0.03, flat: 0.03,
+  serve: 0.04, secondServe: 0.14,
+};
+
+// Flat drive: hit through the ball with little spin. Faster and lower over the net,
+// it skids on through the bounce, but with nothing to pull it down it takes less
+// error to send it long, wide or into the tape.
+export const FLAT = {
+  speed: 1.13, // of a drive's speed
+  margin: 0.1, // net clearance it is aimed at (a drive's is SHOT.netMargin)
+  scatter: 0.6, depthSpread: 0.55, // metres of extra error; less when perfectly timed
+  netRisk: 0.07, // extra chance of catching the tape
+  calm: 0.4, // error multiplier with perfect timing
+  cpuChance: 0.45, // how often the CPU hits an attacking ball flat
+};
+
+// Serve types. Space (HIT) is the all-round serve: some topspin, more on a second serve.
+//   flat   J: the big serve, fast and low over the net, the least margin for error
+//   slice  K: slower, sidespin curves it away toward the sideline, and it stays low
+//   kick   L: heavy topspin, a high safe arc over the net and a high bounce; slowest
+export const SERVE_TYPES = {
+  flat: { speed: 1.1, lift: 0, margin: 0.06, scatter: 0.4, depth: 0.35 },
+  slice: { speed: 0.9, lift: 0.03, side: 0.11 },
+  kick: { speed: 0.79, lift: 0.34, margin: 0.55 },
 };
 
 // Volley: a ball taken out of the air by a player inside the volley zone.
@@ -429,6 +451,9 @@ export const AI = {
     normal: { tactics: 0.6, nerves: 1.15, dropChance: 0.06, fitness: 1.0, diveChance: 0.2, speed: 5.6, errorSize: 0.8, errorRate: 0.04, reaction: 0.21, recover: 0.6, reach: 1.4, pressure: 0.8, pressureMiss: 0.07, awayChance: 0.75, shotSpeed: 27, serveSpeed: 39, serveError: 0.075, netRush: 0.25 },
     hard: { tactics: 0.85, nerves: 0.85, dropChance: 0.1, fitness: 0.85, diveChance: 0.3, speed: 6.2, errorSize: 0.5, errorRate: 0.022, reaction: 0.11, recover: 0.75, reach: 1.5, pressure: 0.6, pressureMiss: 0.045, awayChance: 0.88, shotSpeed: 31, serveSpeed: 45, serveError: 0.05, netRush: 0.35 },
   },
+  // serve choice: first serves flat or sliced this often (the slice share grows with tactics),
+  // second serves kicked this often (also by tactics); otherwise the all-round serve
+  serveTypes: { flat: 0.3, slice: 0.22, secondKick: 0.55 },
   // Shot selection (ai.js chooseShot): risk scales the error spread and miss chance of each choice.
   tactics: {
     defendFrom: 0.75, defendSpread: 0.8, defendInside: 0.4, defendSpeed: 0.82, defendSlice: 0.35, defendRisk: 0.75,
@@ -503,7 +528,6 @@ export const SERVE = {
   perfectSpeed: 47,
   secondFactor: 0.85, // second serve speed multiplier
   secondForgive: 0.6, // second serve timing errors count this much
-  sliceFactor: 0.85,
   depth: 5.3, // landing distance from the net
   secondDepth: 4.9,
   aimX: 1.35, // left or right held moves the target this far inside the box

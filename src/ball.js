@@ -16,6 +16,7 @@ export function createBall() {
     spin: 'flat', // 'flat' | 'slice' (slice also bounces low)
     windX: 0, windZ: 0, // m/s of wind over the court (outdoor venues)
     lift: 0, // spin as a lift coefficient: + topspin (dips, kicks up), - backspin (floats, skids)
+    side: 0, // sidespin about the vertical, the same units: + curves to the left of the flight
     bounces: 0, // since the last hit
     lastHitter: -1, // side index of the last player to hit it
     hitId: 0, // increments on every hit
@@ -30,7 +31,7 @@ export function createBall() {
 export function copyBall(out, b) {
   out.x = b.x; out.y = b.y; out.z = b.z;
   out.vx = b.vx; out.vy = b.vy; out.vz = b.vz;
-  out.spin = b.spin; out.lift = b.lift; out.bounces = b.bounces;
+  out.spin = b.spin; out.lift = b.lift; out.side = b.side || 0; out.bounces = b.bounces;
   out.lastHitter = b.lastHitter; out.hitId = b.hitId; out.court = b.court;
   out.inPlay = b.inPlay; out.visible = b.visible; out.walls = b.walls;
   out.windX = b.windX || 0; out.windZ = b.windZ || 0;
@@ -58,6 +59,12 @@ function accelerate(b, h) {
       ay += k * (sz * vx - sx * vz);
       az += k * (sx * b.vy);
     }
+  }
+  if (b.side) {
+    // sidespin (a slice serve): spin about the vertical bends the flight sideways
+    const k = BALL.magnus * b.side * sp;
+    ax += k * vz;
+    az -= k * vx;
   }
   b.vx += ax * h; b.vy += ay * h; b.vz += az * h;
 }
@@ -122,6 +129,7 @@ export function stepBall(b, dt, events) {
         b[tKey] *= 0.6;
         b.vy *= 0.7;
         b.lift = 0;
+        b.side = 0;
         if (events) events.push({ type: 'wall', x: b.x, y: b.y, z: b.z, v: impact, kind: w.kind });
       }
     }
@@ -143,6 +151,7 @@ export function stepBall(b, dt, events) {
         b.vx *= grip;
         b.vz *= grip;
         b.lift *= 0.6; // the court takes some of the spin off
+        b.side *= 0.4;
         b.bounces++;
         if (events) events.push({ type: 'bounce', x: b.x, z: b.z, n: b.bounces, v: impact });
       }
@@ -152,9 +161,9 @@ export function stepBall(b, dt, events) {
 
 // Flies a ball with the real air physics (no net, no bounce) and reports where it
 // crosses the net and where it first comes down.
-const fly = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, lift: 0 };
-function flight(from, v, lift, maxT = 4) {
-  Object.assign(fly, from, { vx: v.vx, vy: v.vy, vz: v.vz, lift, windX: 0, windZ: 0 }); // shots are aimed for still air
+const fly = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, lift: 0, side: 0 };
+function flight(from, v, lift, maxT = 4, side = 0) {
+  Object.assign(fly, from, { vx: v.vx, vy: v.vy, vz: v.vz, lift, side, windX: 0, windZ: 0 }); // shots are aimed for still air
   const h = BALL.maxSubstep, r = BALL.radius;
   let cross = null;
   for (let t = 0; t < maxT; t += h) {
@@ -174,16 +183,30 @@ function flight(from, v, lift, maxT = 4) {
 // Shots are planned: pick a landing point, then search for the launch that gets
 // there through the real air (drag and spin), slowing the shot until it clears the
 // net by the margin.
-// opts: { speed } launch m/s, or { time } seconds for a lob; { lift } spin; { margin }.
+// opts: { speed } launch m/s, or { time } seconds for a lob; { lift } spin; { margin };
+// { side } sidespin: the shot curves, so it is re-aimed until it lands on the spot.
 export function planShot(from, tx, tz, opts = {}) {
-  const lift = opts.lift ?? 0;
+  if (!opts.side) return planStraight(from, tx, tz, opts);
+  let ax = tx, az = tz, v = null;
+  for (let i = 0; i < 5; i++) {
+    v = planStraight(from, ax, az, opts);
+    const f = flight(from, v, opts.lift ?? 0, 4, opts.side);
+    if (Math.abs(f.x - tx) < 0.01 && Math.abs(f.z - tz) < 0.01) break;
+    ax -= f.x - tx;
+    az -= f.z - tz;
+  }
+  return v;
+}
+
+function planStraight(from, tx, tz, opts) {
+  const lift = opts.lift ?? 0, side = opts.side ?? 0;
   const margin = opts.margin ?? SHOT.netMargin;
   const dx = tx - from.x, dz = tz - from.z;
   const D = Math.hypot(dx, dz) || 0.01;
   const ux = dx / D, uz = dz / D;
   const crosses = (from.z > 0) !== (tz > 0);
   const launch = (S, th) => ({ vx: ux * S * Math.cos(th), vy: S * Math.sin(th), vz: uz * S * Math.cos(th) });
-  const reach = (S, th) => { const f = flight(from, launch(S, th), lift); return { d: Math.hypot(f.x - from.x, f.z - from.z), f }; };
+  const reach = (S, th) => { const f = flight(from, launch(S, th), lift, 4, side); return { d: Math.hypot(f.x - from.x, f.z - from.z), f }; };
   // the elevation that lands at D for launch speed S (null if S cannot reach)
   const aim = (S) => {
     let lo = -0.6, hi = 0.75;

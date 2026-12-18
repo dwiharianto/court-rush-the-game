@@ -52,20 +52,21 @@ function meetPoint(ball) {
 export function createBot(profile, rng) {
   const P = typeof profile === 'string' ? PROFILES[profile] : profile;
   const gauss = () => (rng() + rng() + rng() - 1.5) * 2;
-  const inp = { x: 0, y: 0, drive: false, slice: false, lob: false };
+  const inp = { x: 0, y: 0, drive: false, flat: false, slice: false, lob: false };
   let seenHit = -1, reactAt = 0, meet = null, stand = 0;
   let timingError = 0, aimX = 0, aimY = 0, serveAt = 0, serveAim = 0;
   // test hooks: force the next serve timing error (seconds), or never swing
-  const bot = { forceServeError: null, passive: false, think };
+  // serveKey and shotKey: the button it serves and hits with ('drive', 'flat', 'slice', 'lob')
+  const bot = { forceServeError: null, passive: false, serveKey: 'drive', shotKey: 'drive', think };
 
   function think(g) {
     const h = g.players[0], cpu = g.players[1], b = g.ball;
-    inp.x = 0; inp.y = 0; inp.drive = false; inp.slice = false; inp.lob = false;
+    inp.x = 0; inp.y = 0; inp.drive = false; inp.flat = false; inp.slice = false; inp.lob = false;
     const serving = g.match.server === 0;
 
     if (g.state === 'serveReady') {
       if (serving && g.timer > 0.6) {
-        inp.drive = true;
+        inp[bot.serveKey] = true;
         const err = bot.forceServeError !== null ? bot.forceServeError : gauss() * P.serveTiming;
         serveAt = err; // added to this toss's top once it is up (tosses vary)
         serveAim = (rng() * 2 - 1) * 0.8;
@@ -75,7 +76,7 @@ export function createBot(profile, rng) {
     if (g.state === 'toss') {
       if (serving) {
         inp.x = serveAim;
-        if (h.action === 'toss' && g.timer >= g.tossApexTime + serveAt && !bot.passive) inp.drive = true;
+        if (h.action === 'toss' && g.timer >= g.tossApexTime + serveAt && !bot.passive) inp[bot.serveKey] = true;
       }
       return inp;
     }
@@ -104,7 +105,7 @@ export function createBot(profile, rng) {
       if (h.action === 'ready' && !bot.passive && !(b.isServe && b.bounces === 0)) {
         const pr = predictAtPlane(b, h.z - CONTACT.front, 1, 0.5, plane);
         if (pr && pr.t <= SWING.ideal + timingError && Math.abs(pr.x - h.x) <= CONTACT.reachX
-          && pr.y <= (pr.y >= SMASH.minHeight ? SMASH.reachY : CONTACT.reachY)) inp.drive = true;
+          && pr.y <= (pr.y >= SMASH.minHeight ? SMASH.reachY : CONTACT.reachY)) inp[bot.shotKey] = true;
       }
       if (h.action !== 'ready') { inp.x = aimX; inp.y = aimY; } // direction held at contact aims the shot
     } else {

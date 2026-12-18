@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createGame } from '../src/main.js';
-import { BALL, CALLS, COURT, SWING, SURFACES, netHeightAt } from '../src/config.js';
+import { BALL, CALLS, COURT, FLAT, SHOT, SPIN, SWING, SURFACES, netHeightAt } from '../src/config.js';
 import { createBall, stepBall, planShot, predictAtPlane, copyBall, lowerOverNet } from '../src/ball.js';
 import { createMatch, awardPoint, fault, pointLabels, serveFromRight, inSingles, inServiceBox, stakes, scoreText, simulatedScore } from '../src/rules.js';
 import { createBot, playPoints, seededRng } from './bot.js';
@@ -23,7 +23,7 @@ function mirrorPoint(m, w) {
   const lead = m.p[w] - m.p[1 - w];
   if (m.tb) {
     if (m.p[w] >= 7 && lead >= 2) {
-      m.over = true; m.winner = w;
+      m.over = true; m.winner = w; m.tb = false;
       m.p = [0, 0]; m.g = [0, 0];
       m.server = 1 - m.tbFirst;
       return true;
@@ -272,6 +272,98 @@ test('a serve hit far too late drops into the net', () => {
   const faults = log.filter((e) => e.type === 'fault');
   assert.ok(faults.length >= 1);
   assert.ok(faults.every((f) => f.reason === 'net'));
+});
+
+// The human's serves with one serve key: speed, whether it was a fault, how high it
+// bounced, and how far it bent off the straight line toward the box's sideline.
+function serveSample(key, n, serveError = null, profile = 'solid') {
+  const rng = seededRng(21);
+  const g = createGame({ difficulty: 'normal', rng, firstServer: 0 });
+  const bot = createBot(profile, rng);
+  bot.serveKey = key;
+  bot.forceServeError = serveError;
+  g.start();
+  const out = [];
+  let cur = null;
+  for (let i = 0; i < 120 * 3000 && out.length < n; i++) {
+    g.step(BALL.fixedDt, bot.think(g));
+    const b = g.ball;
+    if (cur && !cur.done) {
+      if (b.bounces === 0) { cur.path.push([b.x, b.z]); }
+      else if (cur.apex === null) { cur.apex = b.y; cur.land = [b.x, b.z]; }
+      else if (b.vy > 0 || b.y > cur.apex) cur.apex = Math.max(cur.apex, b.y);
+    }
+    for (const e of g.events) {
+      if (e.type === 'hit' && e.kind === 'serve' && e.side === 0) {
+        if (cur) out.push(cur);
+        cur = { type: e.serveType, kmh: e.kmh, fault: false, apex: null, path: [[b.x, b.z]], land: null, box: Math.sign(-b.x) };
+      } else if (cur && (e.type === 'fault' || (e.type === 'point' && e.reason === 'doubleFault')) && e.server === 0) cur.fault = true;
+      else if (cur && e.type === 'hit') cur.done = true;
+    }
+    g.events.length = 0;
+  }
+  // bend: the furthest the flight strays from the line launch to landing, + toward the box's sideline
+  for (const s of out) {
+    if (!s.land) { s.bend = 0; continue; }
+    const [x0, z0] = s.path[0], [x1, z1] = s.land;
+    let bend = 0;
+    for (const [x, z] of s.path) {
+      const u = (z - z0) / (z1 - z0);
+      const off = x - (x0 + (x1 - x0) * u);
+      if (Math.abs(off) > Math.abs(bend)) bend = off;
+    }
+    s.bend = bend * Math.sign(x1 || 1);
+  }
+  return out;
+}
+
+test('serve types: flat is fastest and riskiest, slice curves wide and stays low, kick bounces high and is safest', () => {
+  const avg = (a, f) => a.reduce((t, x) => t + f(x), 0) / a.length;
+  const clean = {};
+  for (const key of ['drive', 'flat', 'slice', 'lob']) clean[key] = serveSample(key, 12, 0).filter((s) => !s.fault && s.apex !== null);
+  for (const key in clean) assert.ok(clean[key].length >= 6, `${key}: enough good serves`);
+  assert.equal(clean.flat[0].type, 'flat');
+  assert.equal(clean.lob[0].type, 'kick');
+  const kmh = (k) => avg(clean[k], (s) => s.kmh), apex = (k) => avg(clean[k], (s) => s.apex), bend = (k) => avg(clean[k], (s) => s.bend);
+  assert.ok(kmh('flat') > kmh('drive') + 5, `flat ${kmh('flat')} > all-round ${kmh('drive')}`);
+  assert.ok(kmh('slice') < kmh('drive') && kmh('lob') < kmh('slice'), 'kick slowest');
+  assert.ok(apex('lob') > apex('drive') + 0.2, `kick bounces up: ${apex('lob')} vs ${apex('drive')}`);
+  assert.ok(apex('slice') < apex('drive'), `slice stays low: ${apex('slice')} vs ${apex('drive')}`);
+  assert.ok(bend('slice') > 0.25, `slice bends toward the sideline: ${bend('slice')}`);
+  assert.ok(Math.abs(bend('drive')) < 0.1, 'the all-round serve flies straight');
+  // with ordinary timing errors, the flat serve misses most and the kick least
+  const faults = (k) => { const s = serveSample(k, 120, null, 'casual'); return s.filter((x) => x.fault).length / s.length; };
+  const f = faults('flat'), d = faults('drive'), kk = faults('lob');
+  assert.ok(f > d && d >= kk, `fault rates flat ${f}, all-round ${d}, kick ${kk}`);
+});
+
+test('a flat drive is faster and lower over the net than a topspin drive', () => {
+  const ball = createBall();
+  const from = { x: 0, y: 1, z: 11 };
+  const topspin = planShot(from, 1, -9, { speed: SHOT.perfectSpeed, lift: SPIN.drive * 1.2 });
+  const flat = planShot(from, 1, -9, { speed: SHOT.perfectSpeed * FLAT.speed, margin: FLAT.margin, lift: SPIN.flat });
+  const crossing = (v, lift) => {
+    Object.assign(ball, { x: from.x, y: from.y, z: from.z, vx: v.vx, vy: v.vy, vz: v.vz, lift, side: 0, bounces: 0, walls: [] });
+    let y = null, t = 0;
+    while (ball.bounces === 0 && t < 3) { const pz = ball.z; stepBall(ball, BALL.fixedDt, null); t += BALL.fixedDt; if (pz > 0 && ball.z <= 0) y = ball.y; }
+    return { y, t };
+  };
+  const a = crossing(topspin, SPIN.drive * 1.2), b = crossing(flat, SPIN.flat);
+  assert.ok(b.y < a.y - 0.1, `lower over the net: ${b.y} vs ${a.y}`);
+  assert.ok(b.t < a.t, 'gets there sooner');
+  // in a rally, J plays it
+  const rng = seededRng(3);
+  const g = createGame({ difficulty: 'normal', rng, firstServer: 1 });
+  const bot = createBot('solid', rng);
+  bot.shotKey = 'flat';
+  g.start();
+  let flats = 0;
+  for (let i = 0; i < 120 * 200 && flats < 3; i++) {
+    g.step(BALL.fixedDt, bot.think(g));
+    for (const e of g.events) if (e.type === 'hit' && e.side === 0 && e.kind === 'flat') flats++;
+    g.events.length = 0;
+  }
+  assert.ok(flats >= 3, 'flat drives played');
 });
 
 test('an unhit toss is retaken without a fault', () => {

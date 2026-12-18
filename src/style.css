@@ -139,6 +139,7 @@ body.touch:not(.in-menu) #touch { display: block; }
 .tb-hit { right: 0; bottom: 0; width: 96px; height: 96px; font-size: 19px; background: rgba(216, 242, 58, 0.85); color: #10140a; border-color: #fff; }
 .tb-slice { right: 106px; bottom: 6px; width: 70px; height: 70px; font-size: 12px; }
 .tb-lob { right: 52px; bottom: 90px; width: 62px; height: 62px; font-size: 12px; }
+.tb-flat { right: 124px; bottom: 84px; width: 58px; height: 58px; font-size: 12px; }
 /* the stick takes the bottom left corner on touch, so the scoreboard moves up */
 body.touch #scoreboard { bottom: auto; top: max(12px, env(safe-area-inset-top)); }
 body.in-menu #scoreboard { opacity: 0; }

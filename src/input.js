@@ -1,12 +1,12 @@
 // Keyboard and touch input.
 // move(): { x, y } with x right and y toward the net, length at most 1.
-// consume(action): true once per press of 'drive' | 'slice' | 'lob' | 'challenge'.
+// consume(action): true once per press of 'drive' | 'flat' | 'slice' | 'lob' | 'challenge'.
 
 const MOVE_KEYS = {
   ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right',
   ArrowUp: 'up', KeyW: 'up', ArrowDown: 'down', KeyS: 'down',
 };
-const ACTION_KEYS = { Space: 'drive', KeyK: 'slice', KeyL: 'lob', KeyC: 'challenge' };
+const ACTION_KEYS = { Space: 'drive', KeyJ: 'flat', KeyK: 'slice', KeyL: 'lob', KeyC: 'challenge' };
 const STICK_DEADZONE = 0.18;
 
 export function isTouchDevice() {
@@ -15,8 +15,8 @@ export function isTouchDevice() {
 
 export function createInput(target = window, doc = document) {
   const held = { left: false, right: false, up: false, down: false };
-  const pressed = { drive: false, slice: false, lob: false, challenge: false };
-  const holding = { drive: false, slice: false, lob: false }; // shot keys held down (power)
+  const pressed = { drive: false, flat: false, slice: false, lob: false, challenge: false };
+  const holding = { drive: false, flat: false, slice: false, lob: false }; // shot keys held down (power)
   const stick = { active: false, id: -1, x: 0, y: 0 };
   const out = { x: 0, y: 0 };
 
@@ -33,12 +33,12 @@ export function createInput(target = window, doc = document) {
   });
   target.addEventListener('blur', () => {
     held.left = held.right = held.up = held.down = false;
-    holding.drive = holding.slice = holding.lob = false;
+    holding.drive = holding.flat = holding.slice = holding.lob = false;
     stick.active = false;
     stick.x = stick.y = 0;
   });
 
-  // Touch: a virtual stick and three buttons, shown only on touch devices.
+  // Touch: a virtual stick and four buttons, shown only on touch devices.
   if (isTouchDevice()) {
     doc.body.classList.add('touch');
     const base = doc.getElementById('stick');
@@ -108,7 +108,7 @@ export function createInput(target = window, doc = document) {
       pressed[action] = false;
       return v;
     },
-    clear() { pressed.drive = pressed.slice = pressed.lob = pressed.challenge = false; },
+    clear() { pressed.drive = pressed.flat = pressed.slice = pressed.lob = pressed.challenge = false; },
     // the on-screen challenge button
     press(action) { pressed[action] = true; },
   };
