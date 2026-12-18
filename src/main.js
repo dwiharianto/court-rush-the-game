@@ -1,9 +1,10 @@
 // Game core (state machine and fixed-step update) plus the browser boot.
 // createGame() has no rendering or DOM in it, so tests can run it headless.
-import { ANGLE_VOLLEY, APPROACH, CHANGEOVER, MOMENTUM, NEW_BALLS, TOWEL, WALLS, AI, AUDIO, BALL, CALLS, CONTACT, COURT, DEFAULT_SURFACE, DIVE, FLAT, FOOTWORK, POWER, WIND, STAMINA, NAMES, SPIN, SURFACES, PLAYER, RALLY, SERVE, SERVE_ANIM, SERVE_TYPES, SHOT, SMASH, SWING, VOLLEY } from './config.js';
+import { ANGLE_VOLLEY, APPROACH, CHANGEOVER, DOUBLES, MOMENTUM, NEW_BALLS, TOWEL, WALLS, AI, AUDIO, BALL, CALLS, CONTACT, COURT, DEFAULT_SURFACE, DIVE, FLAT, FOOTWORK, POWER, WIND, STAMINA, NAMES, SPIN, SURFACES, PLAYER, RALLY, SERVE, SERVE_ANIM, SERVE_TYPES, SHOT, SMASH, SWING, VOLLEY } from './config.js';
 import { createBall, stepBall, planShot, predictAtPlane, lowerOverNet, copyBall } from './ball.js';
 import { createMatch, awardPoint, fault, scoreText, serveFromRight, inSingles, inServiceBox, lineMargin, serviceMargin, tiredness } from './rules.js';
 import { createAI } from './ai.js';
+import { createDoublesBrains, doublesServeSpots, TEAMS } from './doubles.js';
 import { createStats, resetStats, loadStats, statRows } from './stats.js';
 import { createTournament, nextOpponent, recordResult, levelFor, roundName, bracket, EVENTS } from './tournament.js';
 import { createCareerUI } from './careerui.js';
@@ -15,10 +16,10 @@ const NO_INPUT = { x: 0, y: 0, drive: false, flat: false, slice: false, lob: fal
 const TOSS_VY = Math.sqrt(2 * BALL.gravity * (SERVE.tossApex - SERVE.tossY0));
 const TOSS_APEX_T = TOSS_VY / BALL.gravity; // ideal moment for the second press
 
-function makePlayer(side, speed, fitness = 1) {
+function makePlayer(side, speed, fitness = 1, idx = side) {
   const sign = side === 0 ? 1 : -1; // which half of the court (+z or -z)
   return {
-    side, sign, speed,
+    side, sign, speed, idx, // side: the team (0 near, 1 far); idx: place in game.players
     right: sign, // world x direction of the player's right hand
     x: 0, z: sign * PLAYER.startZ, vx: 0, vz: 0,
     facing: side === 0 ? Math.PI : 0,
@@ -43,6 +44,18 @@ export function createGame(options = {}) {
   const ai = createAI(level, rng);
   const stats = createStats();
   const players = [makePlayer(0, PLAYER.speed), makePlayer(1, level.speed, level.fitness ?? 1)];
+  // doubles: your CPU partner (2) and the far player's partner (3), at the same level as the opponents
+  const doubles = !!options.doubles;
+  if (doubles) players.push(makePlayer(0, level.speed, level.fitness ?? 1, 2), makePlayer(1, level.speed, level.fitness ?? 1, 3));
+  const brains = doubles ? createDoublesBrains(level, rng, players) : null;
+  const courtHalf = doubles ? COURT.doublesHalf : COURT.singlesHalf;
+  // who serves for each side this turn (doubles: partners take turns), and who receives
+  const serveTurn = [-1, -1];
+  let lastServeSide = -1;
+  const serverP = () => (doubles ? players[TEAMS[match.server][Math.max(0, serveTurn[match.server])]] : players[match.server]);
+  const receiverP = () => (doubles ? players[TEAMS[1 - match.server][serveFromRight(match) ? 0 : 1]] : players[1 - match.server]);
+  const mateOf = (p) => (doubles ? players[TEAMS[p.side][TEAMS[p.side][0] === p.idx ? 1 : 0]] : null);
+  let lastHitIdx = -1; // the player who struck the ball last (ball.lastHitter is the side)
   const surfaceName = SURFACES[options.surface] ? options.surface : DEFAULT_SURFACE;
   const court = SURFACES[surfaceName];
   const ball = createBall();
@@ -91,6 +104,9 @@ export function createGame(options = {}) {
     tossApexTime: TOSS_APEX_T,
     stats,
     get breakInfo() { return brk; },
+    doubles,
+    get server() { return serverP(); },
+    get receiver() { return receiverP(); },
     get ballAge() { return ballGames; },
     start, step, skipBreak,
     _startBreak: (k) => startBreak(k), // for checks
@@ -226,7 +242,7 @@ export function createGame(options = {}) {
   // World x sign of the side the server stands on.
   function serverSideX() {
     const p = players[match.server];
-    return p.right * (serveFromRight(match) ? 1 : -1);
+    return p.right * (serveFromRight(match) ? 1 : -1); // partners share a side, so the same for either
   }
 
   function holdBall(p) {
@@ -237,16 +253,21 @@ export function createGame(options = {}) {
   }
 
   function setupServe() {
-    const server = players[match.server], receiver = players[1 - match.server];
     if (match.serveNumber === 1) setWind();
-    const sx = serverSideX();
-    server.x = sx * SERVE.standX;
-    server.z = server.sign * (COURT.halfLength + SERVE.standBehind);
-    receiver.x = -sx * SERVE.receiverX;
-    receiver.z = receiver.sign * (COURT.halfLength + SERVE.receiverBehind);
-    for (const p of players) { p.vx = p.vz = 0; p.chaseT = 0; p.towel = null; p.approachT = 0; endSlide(p, true); }
-    setAction(server, 'serveReady');
-    setAction(receiver, 'ready');
+    // doubles: a side's partners serve in turn, each time that side's serve comes round
+    if (match.server !== lastServeSide) {
+      const t = match.server;
+      serveTurn[t] = serveTurn[t] < 0 ? 0 : 1 - serveTurn[t];
+      lastServeSide = t;
+    }
+    const server = serverP(), receiver = receiverP();
+    const spots = serveSpots();
+    for (const p of players) {
+      p.x = spots[p.idx].x; p.z = spots[p.idx].z;
+      p.vx = p.vz = 0; p.chaseT = 0; p.towel = null; p.approachT = 0; endSlide(p, true);
+      setAction(p, p === server ? 'serveReady' : 'ready');
+    }
+    if (brains) brains.reset();
     ball.visible = true;
     ball.inPlay = false;
     ball.isServe = false;
@@ -262,7 +283,7 @@ export function createGame(options = {}) {
   }
 
   function startToss() {
-    const p = players[match.server];
+    const p = serverP();
     setAction(p, 'toss');
     // no two tosses alike: a little higher or lower, further in front or to the side;
     // now and then one goes astray (best let it drop and toss again)
@@ -296,11 +317,11 @@ export function createGame(options = {}) {
   }
 
   function startServeSwing(kind, power = null) {
-    const p = players[match.server];
+    const p = serverP();
     serveError = g.timer - g.tossApexTime; // negative: early, positive: late (against this toss's top)
     setAction(p, 'serve');
     p.swing = { kind, hand: 1, plan: null, done: false, power };
-    considerSplit(players[1 - p.side]);
+    splitOthers(p);
   }
 
   // Split step: as the opponent starts a swing, a player who is set (in the ready
@@ -308,24 +329,25 @@ export function createGame(options = {}) {
   // land as the ball is struck, ready to push off either way. Now and then they skip it.
   let looks = (options.seed ?? 77) >>> 0 || 77; // its own random stream: cosmetic, keeps play unchanged
   const lookRng = () => { looks = (Math.imul(looks, 1664525) + 1013904223) >>> 0; return looks / 4294967296; };
+  function splitOthers(hitter) { for (const p of players) if (p.side !== hitter.side) considerSplit(p); }
   function considerSplit(p) {
     if (p.action !== 'ready' || p.slide) return;
     if (Math.hypot(p.vx, p.vz) > PLAYER.splitMaxSpeed) return;
     p.quickT = FOOTWORK.quickWindow; // set and ready: the next push-off is quicker
     if (lookRng() < PLAYER.splitSkip) return;
-    events.push({ type: 'split', side: p.side });
+    events.push({ type: 'split', side: p.side, idx: p.idx });
   }
 
   function launchServe(p) {
     const s = p.swing;
     s.done = true;
-    const human = p.side === 0;
+    const human = p.idx === 0;
     const second = match.serveNumber === 2;
     const e = serveError;
     const perfect = Math.abs(e) <= SERVE.perfect;
     const over = Math.max(0, Math.abs(e) - SERVE.perfect) * (second ? SERVE.secondForgive : 1);
     const boxX = -serverSideX(); // the diagonal box
-    const aim = human ? input.x : ai.serveAim(second, boxX, players[0].x);
+    const aim = human ? input.x : doubles ? brains.serveAim(p.idx, second, boxX, receiverP().x) : ai.serveAim(second, boxX, players[0].x);
     // a toss off its spot is hit off balance: wider, and a touch slower
     const offToss = Math.max(0, tossOff - SERVE.tossDrift);
     const tx = boxX * COURT.singlesHalf / 2 + aim * SERVE.aimX + gauss() * (SERVE.scatter * over + SERVE.tossScatter * offToss);
@@ -367,6 +389,7 @@ export function createGame(options = {}) {
     ball.side = side;
     ball.bounces = 0;
     ball.lastHitter = p.side;
+    lastHitIdx = p.idx;
     ball.hitId++;
     ball.inPlay = true;
     ball.isServe = true;
@@ -376,7 +399,7 @@ export function createGame(options = {}) {
     if (human) events.push({ type: 'timing', kind: perfect ? 'perfect' : e < 0 ? 'early' : 'late', error: e, serve: true });
     if (!second) stats.firstServes[p.side]++;
     stats.fastestServe[p.side] = Math.max(stats.fastestServe[p.side], Math.hypot(v.vx, v.vy, v.vz) * 3.6);
-    events.push({ type: 'hit', side: p.side, kind: 'serve', serveType: type || 'serve', kmh: Math.hypot(v.vx, v.vy, v.vz) * 3.6 });
+    events.push({ type: 'hit', side: p.side, idx: p.idx, kind: 'serve', serveType: type || 'serve', kmh: Math.hypot(v.vx, v.vy, v.vz) * 3.6 });
   }
 
   // A serve that clips the net and still lands in the box is a let: replayed, no fault.
@@ -426,7 +449,7 @@ export function createGame(options = {}) {
     // where the ball should be at contact, for the animation to shape the stroke
     const contactH = pr ? pr.y : 1.0, contactSide = pr ? Math.abs(bx - p.x) : 0.75;
     p.swing = { kind: smash ? 'smash' : kind, hand, plan, volley, done: false, contactH, contactSide, dive, power, run: Math.hypot(p.vx, p.vz) / p.speed };
-    considerSplit(players[1 - p.side]);
+    splitOthers(p);
     if (dive) {
       endSlide(p, true);
       const dir = Math.sign(bx - p.x) || 1;
@@ -445,7 +468,7 @@ export function createGame(options = {}) {
   function launch(p, tx, tz, kind, speed, volley = false, risky = false) {
     const tired = tiredness(p);
     speed *= 1 - STAMINA.shotLoss * tired;
-    tx += gauss() * STAMINA.scatter * tired * (p.side === 0 ? 1 : 0.5); // the CPU's own errors grow too (ai.js)
+    tx += gauss() * STAMINA.scatter * tired * (p.idx === 0 ? 1 : 0.5); // the CPU's own errors grow too (ai.js)
     tire(p, speed >= SHOT.driveSpeed ? STAMINA.power : STAMINA.hit);
     // a shot played under pressure: diving, sliding, at full stretch, or a CPU plan it was stretched for
     const sw = p.swing;
@@ -470,12 +493,13 @@ export function createGame(options = {}) {
     ball.side = 0;
     ball.bounces = 0;
     ball.lastHitter = p.side;
+    lastHitIdx = p.idx;
     ball.hitId++;
     ball.inPlay = true;
     ball.isServe = false;
     ball.visible = true;
     g.rallyHits++;
-    events.push({ type: 'hit', side: p.side, kind, volley, kmh: Math.hypot(v.vx, v.vy, v.vz) * 3.6 });
+    events.push({ type: 'hit', side: p.side, idx: p.idx, kind, volley, kmh: Math.hypot(v.vx, v.vy, v.vz) * 3.6 });
   }
 
   // Footwork: how well the player met the ball, from 1 (clean, set, at arm's length,
@@ -675,6 +699,7 @@ export function createGame(options = {}) {
     for (const p of players) p.mood *= MOMENTUM.decay;
     players[winner].mood = Math.min(1, players[winner].mood + gain);
     players[loser].mood = Math.max(-1, players[loser].mood - gain);
+    if (doubles) { players[2].mood = players[0].mood; players[3].mood = players[1].mood; } // a side's mood is shared
     return before < MOMENTUM.roll && players[winner].mood >= MOMENTUM.roll ? winner : -1;
   }
 
@@ -691,12 +716,15 @@ export function createGame(options = {}) {
   }
   // where each player stands for the next point
   function serveSpots() {
-    const server = players[match.server], sx = serverSideX();
+    const server = serverP(), receiver = receiverP(), sx = serverSideX();
+    if (doubles) return doublesServeSpots(server, receiver, players, sx, SERVE);
     const spots = [];
-    spots[server.side] = { x: sx * SERVE.standX, z: server.sign * (COURT.halfLength + SERVE.standBehind) };
-    spots[1 - server.side] = { x: -sx * SERVE.receiverX, z: -server.sign * (COURT.halfLength + SERVE.receiverBehind) };
+    spots[server.idx] = { x: sx * SERVE.standX, z: server.sign * (COURT.halfLength + SERVE.standBehind) };
+    spots[receiver.idx] = { x: -sx * SERVE.receiverX, z: receiver.sign * (COURT.halfLength + SERVE.receiverBehind) };
     return spots;
   }
+  // each side's bench: partners sit side by side, the second further along it
+  const seatZ = (p) => p.sign * (CHANGEOVER.benchZ + (p.idx >= 2 ? DOUBLES.partnerSeat : 0));
   function startBreak(kind) {
     brk = { kind, phase: 'out', t: 0, sit: kind === 'set' ? CHANGEOVER.setSit : CHANGEOVER.sit };
     g.state = 'changeover';
@@ -710,12 +738,12 @@ export function createGame(options = {}) {
     if (brk.phase === 'out') {
       let there = true;
       for (const p of players) {
-        if (walkTo(p, CHANGEOVER.benchX, p.sign * CHANGEOVER.benchZ, dt)) { if (p.action !== 'sit') setAction(p, 'sit'); }
+        if (walkTo(p, CHANGEOVER.benchX, seatZ(p), dt)) { if (p.action !== 'sit') setAction(p, 'sit'); }
         else there = false;
       }
       if (there || brk.t > CHANGEOVER.walkMax) {
         brk.phase = 'sit'; brk.t = 0;
-        for (const p of players) { p.x = CHANGEOVER.benchX; p.z = p.sign * CHANGEOVER.benchZ; p.vx = p.vz = 0; if (p.action !== 'sit') setAction(p, 'sit'); }
+        for (const p of players) { p.x = CHANGEOVER.benchX; p.z = seatZ(p); p.vx = p.vz = 0; if (p.action !== 'sit') setAction(p, 'sit'); }
         events.push({ type: 'seated', kind: brk.kind });
       }
     } else if (brk.phase === 'sit') {
@@ -730,7 +758,7 @@ export function createGame(options = {}) {
     } else {
       const spots = serveSpots();
       let there = true;
-      for (const p of players) if (!walkTo(p, spots[p.side].x, spots[p.side].z, dt)) there = false;
+      for (const p of players) if (!walkTo(p, spots[p.idx].x, spots[p.idx].z, dt)) there = false;
       if (there || brk.t > CHANGEOVER.walkMax) endBreak();
     }
   }
@@ -762,10 +790,11 @@ export function createGame(options = {}) {
     else if (reason === 'doubleFault') stats.doubleFaults[server]++;
     else if (reason === 'double') stats.winners[hitter]++;
     else if ((reason === 'out' || reason === 'net') && hitter >= 0) {
-      if (players[hitter].lastShotForced) stats.forced[hitter]++; else stats.unforced[hitter]++;
+      if ((players[lastHitIdx] || players[hitter]).lastShotForced) stats.forced[hitter]++; else stats.unforced[hitter]++;
     }
-    for (const p of players) {
-      if (Math.abs(p.z) < NET_ZONE) { stats.netPlayed[p.side]++; if (winner === p.side) stats.netWon[p.side]++; }
+    for (const side of [0, 1]) {
+      if (!players.some((p) => p.side === side && Math.abs(p.z) < NET_ZONE)) continue;
+      stats.netPlayed[side]++; if (winner === side) stats.netWon[side]++;
     }
   }
 
@@ -800,8 +829,8 @@ export function createGame(options = {}) {
     if (e.type === 'net') endPoint(1 - hitter, 'net');
     else if (e.type === 'bounce') {
       if (e.n === 1) {
-        const truth = inSingles(e.x, e.z, 1 - hitter);
-        if (!judge(truth, lineMargin(e.x, e.z, 1 - hitter), e, false)) { endPoint(1 - hitter, 'out'); closeOutCall(); }
+        const truth = inSingles(e.x, e.z, 1 - hitter, courtHalf);
+        if (!judge(truth, lineMargin(e.x, e.z, 1 - hitter, courtHalf), e, false)) { endPoint(1 - hitter, 'out'); closeOutCall(); }
       } else endPoint(hitter, 'double');
     }
   }
@@ -890,14 +919,16 @@ export function createGame(options = {}) {
   }
 
   // Would a first bounce at (x, z) on the CPU side be good? Used by the CPU to leave balls.
-  function cpuBounceGood(x, z, margin) {
-    if (z >= 0) return false;
+  // side: whose half the bounce must be on (the CPU's, 1, unless a doubles brain asks for 0)
+  function cpuBounceGood(x, z, margin, side = 1) {
+    const d = side === 1 ? -z : z;
+    if (d <= 0) return false;
     if (ball.isServe) {
       // judged on the real box, grown by the margin
       const bx = -x * serverSideX();
-      return -z <= COURT.serviceLine + margin && bx >= -margin && bx <= COURT.singlesHalf + margin;
+      return d <= COURT.serviceLine + margin && bx >= -margin && bx <= COURT.singlesHalf + margin;
     }
-    return -z <= COURT.halfLength + margin && Math.abs(x) <= COURT.singlesHalf + margin;
+    return d <= COURT.halfLength + margin && Math.abs(x) <= courtHalf + margin;
   }
 
   // ------------------------------------------------------------ step
@@ -921,7 +952,7 @@ export function createGame(options = {}) {
   function stepHuman(dt) {
     const human = players[0];
     const press = input.drive ? 'drive' : input.flat ? 'flat' : input.slice ? 'slice' : input.lob ? 'lob' : null;
-    const serving = match.server === 0;
+    const serving = serverP() === human;
     // which shot keys are held (scripted input has none: every press is a tap)
     const held = input.held || null;
     const charge = human.charge;
@@ -981,9 +1012,23 @@ export function createGame(options = {}) {
     drive(human, input.x, -input.y, topSpeed(human) * (human.sprinting || g.state !== 'rally' ? 1 : PLAYER.jog), dt);
   }
 
+  // partners do not run through each other: the CPU one gives way (you only a little)
+  function keepApart() {
+    for (const [a, b] of TEAMS) {
+      const p = players[a], q = players[b];
+      const dx = q.x - p.x, dz = q.z - p.z, d = Math.hypot(dx, dz);
+      if (d >= DOUBLES.apart) continue;
+      const ux = d > 1e-3 ? dx / d : 1, uz = d > 1e-3 ? dz / d : 0, push = DOUBLES.apart - d;
+      const k = p.idx === 0 ? 0.15 : 0.5;
+      p.x -= ux * push * k; p.z -= uz * push * k;
+      q.x += ux * push * (1 - k); q.z += uz * push * (1 - k);
+    }
+  }
   function stepCpu(dt) {
-    const cpu = players[1];
-    const serving = match.server === 1;
+    for (const p of players) if (p.idx !== 0) stepCpuPlayer(p, dt);
+  }
+  function stepCpuPlayer(cpu, dt) {
+    const serving = serverP() === cpu;
     if (g.state === 'menu' || g.state === 'matchOver') { drive(cpu, 0, 0, 0, dt); return; }
     if (g.state === 'serveReady' || g.state === 'toss') {
       cpu.vx = cpu.vz = 0;
@@ -991,7 +1036,10 @@ export function createGame(options = {}) {
         if (g.state === 'serveReady') {
           holdBall(cpu);
           if (g.timer >= SERVE.cpuDelay) startToss();
-        } else if (cpu.action === 'toss' && tossOff <= SERVE.letDrop && g.timer >= g.tossApexTime + cpuServeError) startServeSwing(ai.serveType(match.serveNumber === 2));
+        } else if (cpu.action === 'toss' && tossOff <= SERVE.letDrop && g.timer >= g.tossApexTime + cpuServeError) {
+          const second = match.serveNumber === 2;
+          startServeSwing(doubles ? brains.serveType(cpu.idx, second) : ai.serveType(second));
+        }
         // a toss gone astray: the CPU lets it drop and tosses again
       }
       return;
@@ -999,7 +1047,7 @@ export function createGame(options = {}) {
     if (cpu.action === 'serve') { serveFollow(cpu, dt); return; }
     if (diving(cpu)) { diveMove(cpu, dt); return; }
     if (cpu.towel && g.state === 'pointOver') { towelTrip(cpu, dt); return; }
-    const d = ai.think(g, cpuBounceGood);
+    const d = doubles ? brains.think(g, cpu.idx, cpuBounceGood, receiverP().idx) : ai.think(g, cpuBounceGood);
     if (d.swing && cpu.action === 'ready') startSwing(cpu, d.swing.kind, d.swing);
     const dx = d.x - cpu.x, dz = d.z - cpu.z;
     const dist = Math.hypot(dx, dz);
@@ -1028,7 +1076,7 @@ export function createGame(options = {}) {
       T.t += dt;
       if (T.t >= TOWEL.wipe) { T.phase = 'back'; setAction(p, 'walk'); }
     } else {
-      const spot = serveSpots()[p.side];
+      const spot = serveSpots()[p.idx];
       if (walkTo(p, spot.x, spot.z, dt)) setAction(p, 'ready');
     }
   }
@@ -1064,6 +1112,7 @@ export function createGame(options = {}) {
 
     stepHuman(dt);
     stepCpu(dt);
+    if (doubles) keepApart();
 
     for (const p of players) {
       if (p.action === 'ready' || p.action === 'serveReady' || p.action === 'toss' || p.action === 'walk' || p.action === 'towel' || p.action === 'sit') { p.actionT += dt; continue; }
@@ -1089,14 +1138,13 @@ export function createGame(options = {}) {
 
     if (g.state === 'toss') {
       // a toss nobody swings at is caught and retaken, with no penalty
-      const p = players[match.server];
+      const p = serverP();
       if (p.action === 'toss' && ball.vy < 0 && ball.y < SERVE.retossHeight) {
         events.push({ type: 'retoss' });
         setupServe();
       }
     } else if (g.state === 'rally') {
-      tryContact(players[0]);
-      tryContact(players[1]);
+      for (const p of players) tryContact(p);
     } else if (g.state === 'pointOver') {
       g.timer -= dt;
       if (g.timer <= 0) {
@@ -1201,15 +1249,31 @@ async function boot() {
     hookView(side);
     window.courtRush && (window.courtRush.views = views);
   }
-  const nameOf = (side) => (side === 0 ? me.name : cpu.name);
-  const shortName = (side) => nameOf(side).split(' ').pop();
+  // doubles: your partner and the far player's partner (null in singles)
+  let partner = null, cpu2 = null;
+  const surname = (p) => p.name.split(' ').pop();
+  const nameOf = (side) => (side === 0 ? (partner ? `${surname(me)} / ${surname(partner)}` : me.name) : (cpu2 ? `${surname(cpu)} / ${surname(cpu2)}` : cpu.name));
+  const shortName = (side) => (partner ? nameOf(side) : nameOf(side).split(' ').pop());
+  // the partners' figures come and go with doubles
+  function setDoublesViews(on) {
+    for (const i of [2, 3]) {
+      if (views[i]) { views[i].endEmote(); world.scene.remove(views[i].object3d); views[i].object3d.traverse((o) => { if (o.geometry) o.geometry.dispose(); }); views[i] = null; }
+    }
+    views.length = on ? 4 : 2;
+    if (!on) return;
+    views[2] = createCharacter(look(partner));
+    views[3] = createCharacter(look(cpu2, 0xb3261e));
+    world.scene.add(views[2].object3d, views[3].object3d);
+    hookView(2); hookView(3);
+    window.courtRush && (window.courtRush.views = views);
+  }
   hud.setProfile(me);
   hud.setNames(me.name, cpu.name);
   function changeMe(p) {
     me = sanitize(p);
     saveProfile(me);
     rebuildView(0, look(me));
-    hud.setNames(me.name, cpu.name);
+    hud.setNames(nameOf(0), nameOf(1));
   }
   hud.onCustomChange(changeMe);
   hud.onRandomise(() => { const p = { ...randomProfile(), name: me.name }; hud.setProfile(p); changeMe(p); });
@@ -1268,7 +1332,7 @@ async function boot() {
   // the menu for the chosen mode: the draw, the next match on the button, the court behind
   function refreshMenu() {
     const c = hud.choices();
-    store.set('courtRush.choices', { mode: c.mode, eventId: c.eventId, length: c.length, sets: c.sets });
+    store.set('courtRush.choices', { mode: c.mode, eventId: c.eventId, length: c.length, sets: c.sets, format: c.format });
     if (c.mode === 'career') {
       hud.showBracket(null);
       const s = career.summary();
@@ -1351,11 +1415,11 @@ async function boot() {
       cpuNext = cpuOpponent(me); // a new opponent each match
     }
     applySurface(surface);
-    startMatch({ mode: c.mode, difficulty, surface, gamesToWin, setsToWin, cpu: cpuNext, title, round });
+    startMatch({ mode: c.mode, difficulty, surface, gamesToWin, setsToWin, cpu: cpuNext, title, round, doubles: c.mode === 'exhibition' && c.format === 'doubles' });
   });
   // the round of the match in play (tournament or career), for the commentary
   let currentRound = null, currentTitle = '';
-  function startMatch({ mode, difficulty, level, surface, venue, gamesToWin, setsToWin = 1, cpu: next, title, round, theme }) {
+  function startMatch({ mode, difficulty, level, surface, venue, gamesToWin, setsToWin = 1, cpu: next, title, round, theme, doubles = false }) {
     world.setTheme(theme || (mode === 'tournament' && tour ? themeForEvent(EVENTS.find((e) => e.id === tour.eventId)) : DEFAULT_THEME));
     audio.unlock();
     matchMode = mode;
@@ -1363,15 +1427,24 @@ async function boot() {
     currentTitle = title;
     if (cut.active) cut.skip();
     cpu = next;
+    // doubles: a partner in your colours, and one for your opponent in theirs (all invented names)
+    partner = cpu2 = null;
+    if (doubles) {
+      const taken = new Set([me.name, cpu.name]);
+      const pick = (shirt) => { let p; do p = cpuOpponent(me); while (taken.has(p.name)); taken.add(p.name); p.shirt = shirt; return p; };
+      partner = pick(me.shirt);
+      cpu2 = pick(cpu.shirt);
+    }
     hud.setTitle(title, round);
     world.setTourName(title);
     showCourt(surface, venue);
-    game = createGame({ difficulty, level, surface, gamesToWin, setsToWin, venue: venue || world.venue });
+    game = createGame({ difficulty, level, surface, gamesToWin, setsToWin, venue: venue || world.venue, doubles });
     world.clearDeadBalls();
     world.resetWear();
     wasLive = false;
     rebuildView(1, look(cpu, 0xb3261e));
-    hud.setNames(me.name, cpu.name);
+    setDoublesViews(doubles);
+    hud.setNames(nameOf(0), nameOf(1));
     game.start();
     hud.setChallenges(game.challenges);
     hud.hideReview();
@@ -1393,7 +1466,7 @@ async function boot() {
     audio.pause();
     const m = game.match;
     const labels = pointLabels(m);
-    hud.showPause(`${me.name} ${scoreText(m, 0)} ${cpu.name}   (${m.tiebreak ? 'tiebreak ' : ''}${labels[0]} : ${labels[1]})`, statsData());
+    hud.showPause(`${nameOf(0)} ${scoreText(m, 0)} ${nameOf(1)}   (${m.tiebreak ? 'tiebreak ' : ''}${labels[0]} : ${labels[1]})`, statsData());
   }
   function resume() {
     if (!paused) return;
@@ -1519,7 +1592,7 @@ async function boot() {
     // the ball bounced before the serve, heard where it lands
     views[side].onServeBounce(() => {
       const b = game.ball;
-      if (game.state === 'serveReady' && game.match.server === side) audio.play('bounce', { speed: 4.5, x: b.x, z: b.z });
+      if (game.state === 'serveReady' && game.server.idx === side) audio.play('bounce', { speed: 4.5, x: b.x, z: b.z });
     });
     views[side].onEmoteEvent((ev) => {
       if (ev.type !== 'racketDown') return;
@@ -1530,12 +1603,18 @@ async function boot() {
     });
   }
   hookView(0); hookView(1);
+  // a side's reaction: the player, and in doubles (most of the time) the partner too
+  function emoteSide(side, name) {
+    views[side].emote(name);
+    const mate = views[side + 2];
+    if (mate && Math.random() < 0.7) mate.emote(name === 'throw' ? 'dejected' : name);
+  }
   function reactToPoint(e) {
     const w = e.winner, l = 1 - w;
     lostRun[l]++; lostRun[w] = 0;
     if (game.match.over) {
-      views[w].emote('arms');
-      views[l].emote(Math.random() < 0.25 ? 'throw' : 'headInHands');
+      emoteSide(w, 'arms');
+      emoteSide(l, Math.random() < 0.25 ? 'throw' : 'headInHands');
       // your win: the match cutscene, and the trophy if it was a final
       if (w === 0) {
         const title = currentRound === 'FINAL' && (matchMode === 'tournament' || matchMode === 'career') ? currentTitle : null;
@@ -1571,7 +1650,7 @@ async function boot() {
     if (breakOfServe && w === 0) {
       reactTimer = setTimeout(() => {
         if (game.state !== 'pointOver') return;
-        cut.play(breakShots(), { done: () => { input.clear(); if (le) views[l].emote(le); } });
+        cut.play(breakShots(), { done: () => { input.clear(); if (le) emoteSide(l, le); } });
       }, 700);
       return;
     }
@@ -1581,14 +1660,14 @@ async function boot() {
       // let a moment more of the point be recorded, then show it again
       reactTimer = setTimeout(() => {
         if (game.state !== 'pointOver') return;
-        cut.play(replayShots(from, recT, { maxSource: 5.5 }), { done: () => { input.clear(); if (we) views[w].emote(we); if (le) views[l].emote(le); } });
+        cut.play(replayShots(from, recT, { maxSource: 5.5 }), { done: () => { input.clear(); if (we) emoteSide(w, we); if (le) emoteSide(l, le); } });
       }, 700);
       return;
     }
     reactTimer = setTimeout(() => {
       if (game.state !== 'pointOver') return;
-      if (we) views[w].emote(we);
-      if (le) views[l].emote(le);
+      if (we) emoteSide(w, we);
+      if (le) emoteSide(l, le);
     }, 350);
   }
 
@@ -1600,7 +1679,7 @@ async function boot() {
   let recT = 0, serveAt = 0, lastReplayAt = -99;
   function record(dt) {
     recT += dt;
-    rec.push({ t: recT, p: [{ ...drawP[0] }, { ...drawP[1] }], b: { x: drawBall.x, y: drawBall.y, z: drawBall.z, visible: drawBall.visible }, ev: recPending.splice(0) });
+    rec.push({ t: recT, p: game.players.map((q, i) => ({ ...drawP[i] })), b: { x: drawBall.x, y: drawBall.y, z: drawBall.z, visible: drawBall.visible }, ev: recPending.splice(0) });
     while (rec.length && rec[0].t < recT - 12) rec.shift();
   }
   const easeIO = (u) => u * u * (3 - 2 * u);
@@ -1652,8 +1731,7 @@ async function boot() {
       }
       const f = rec[k];
       if (!f) return;
-      views[0].update(dt * speed, f.p[0]);
-      views[1].update(dt * speed, f.p[1]);
+      f.p.forEach((q, i) => { if (views[i]) views[i].update(dt * speed, q); });
       world.updateBall(f.b, dt * speed);
       ball = f.b;
       const bx = ball.visible ? ball.x : tgt[0], bz = ball.visible ? ball.z : tgt[2];
@@ -1664,7 +1742,7 @@ async function boot() {
     if (split > from) {
       shots.push({
         dur: (split - from) / speed, tag, replay: true,
-        start() { world.setFxHold(true); for (const v of views) v.endEmote(); },
+        start() { world.setFxHold(true); for (const v of views) if (v) v.endEmote(); },
         frame(t, dt) { play(from + t * speed, dt); },
         // just inside the side wall, above the line judges
         camera() { return { pos: [9.2, 2.7, tgt[2] * 0.85 + 2.5], target: [tgt[0], 0.8, tgt[2]], fov: 50 }; },
@@ -1674,7 +1752,7 @@ async function boot() {
     const side = lastHit ? lastHit.side : 0;
     shots.push({
       dur: (to - split) / speed, tag, replay: true,
-      start() { world.setFxHold(true); for (const v of views) v.endEmote(); },
+      start() { world.setFxHold(true); for (const v of views) if (v) v.endEmote(); },
       frame(t, dt) { play(split + t * speed, dt); },
       camera(t, u) {
         const p = game.players[side], sgn = Math.sign(p.z) || 1, e = easeIO(u);
@@ -1735,7 +1813,7 @@ async function boot() {
     // each set's games, the tiebreak loser's points in small
     const sets = game.match.setScores.length ? game.match.setScores : [[G[0], G[1], null]];
     const cells = (side) => sets.map((x) => `<b>${x[side]}${x[2] !== null && x[side] < x[1 - side] ? `<sup>${x[2]}</sup>` : ''}</b>`).join('');
-    const row = (side) => `<div class="cc-row${(won ? 0 : 1) === side ? ' win' : ''}"><span>${(side ? cpu.name : me.name).replace(/[<>&]/g, '')}</span>${cells(side)}</div>`;
+    const row = (side) => `<div class="cc-row${(won ? 0 : 1) === side ? ' win' : ''}"><span>${nameOf(side).replace(/[<>&]/g, '')}</span>${cells(side)}</div>`;
     const card = `<div class="cc-event">${(currentTitle || NAMES.tour).replace(/[<>&]/g, '')}</div>
       <div class="cc-round">${currentRound && currentRound !== 'EXHIBITION' ? currentRound : 'EXHIBITION'}</div>
       ${row(0)}${row(1)}
@@ -1750,7 +1828,7 @@ async function boot() {
   function matchWonShots(title) {
     return [
       ...replayShots(serveAt - 0.2, recT, { tag: 'MATCH POINT', maxSource: 4 }),
-      playerShot(0, 3.3, ['GAME, SET AND MATCH', `${me.name} wins ${scoreText(game.match, 0)}`, currentTitle || 'EXHIBITION'], { emote: 'arms', start: () => world.cheer(1) }),
+      playerShot(0, 3.3, ['GAME, SET AND MATCH', `${nameOf(0)} ${partner ? 'win' : 'wins'} ${scoreText(game.match, 0)}`, currentTitle || 'EXHIBITION'], { emote: 'arms', start: () => world.cheer(1) }),
       crowdShot(2.2),
       playerShot(1, 1.8, null, { emote: 'headInHands', a0: 0.4, a1: 0.1, r0: 4.6, r1: 4.0, y: 1.3, ty: 0.9 }),
       ...(title ? trophyShots(title) : []),
@@ -1761,7 +1839,7 @@ async function boot() {
   function breakShots() {
     return [
       ...replayShots(serveAt - 0.2, recT, { tag: 'BREAK POINT', maxSource: 3.5 }),
-      playerShot(0, 2.6, ['BREAK OF SERVE', `${me.name} breaks ${cpu.name}`], { emote: 'comeOn', start: () => world.cheer(0.8) }),
+      playerShot(0, 2.6, ['BREAK OF SERVE', `${nameOf(0)} ${partner ? 'break' : 'breaks'} ${nameOf(1)}`], { emote: 'comeOn', start: () => world.cheer(0.8) }),
     ];
   }
 
@@ -1814,7 +1892,7 @@ async function boot() {
     ];
     const sets = game.match.setScores.map((x) => `${x[0]}-${x[1]}`).join('  ');
     return `<div class="cc-event">MATCH STATS AFTER SET ${setNo}</div>
-      <div class="sc-head"><span>${esc(me.name)}</span><b>${sets}</b><span>${esc(cpu.name)}</span></div>
+      <div class="sc-head"><span>${esc(nameOf(0))}</span><b>${sets}</b><span>${esc(nameOf(1))}</span></div>
       ${rows.map(([k, a, b]) => `<div class="sc-row"><b>${a}</b><span>${k}</span><b>${b}</b></div>`).join('')}`;
   }
 
@@ -1828,7 +1906,7 @@ async function boot() {
     else if (e.kind === 'flat') chance = C.power;
     else chance = e.kmh >= 100 ? C.power : C.hit;
     if (Math.random() >= chance) return;
-    const p = game.players[e.side];
+    const p = game.players[e.idx ?? e.side];
     audio.play('effort', { side: e.side, power: e.kmh / 140, x: p.x, z: p.z });
   }
 
@@ -1925,12 +2003,12 @@ async function boot() {
           lastHit[e.side] = e;
           if (e.kind === 'serve') audio.hush(); // play is on: finish the sentence, then quiet
           if (e.kind === 'serve') serveAt = recT; // a replay starts from the serve
-          recPending.push({ type: 'hit', side: e.side, kind: e.kind, kmh: e.kmh, x: game.players[e.side].x, z: game.players[e.side].z });
+          recPending.push({ type: 'hit', side: e.side, kind: e.kind, kmh: e.kmh, x: game.players[e.idx ?? e.side].x, z: game.players[e.idx ?? e.side].z });
           if (e.kind === 'serve' && e.kmh >= 185) say('bigServe', 0.3, 0.5);
           world.setSpeed(e.kmh);
           audio.play('strike', {
             kind: e.volley ? 'volley' : e.kind === 'drive' || e.kind === 'lob' || e.kind === 'flat' ? 'hit' : e.kind,
-            power: e.kmh / 140, x: game.players[e.side].x, z: game.players[e.side].z,
+            power: e.kmh / 140, x: game.players[e.idx ?? e.side].x, z: game.players[e.idx ?? e.side].z,
           });
           maybeGrunt(e);
           break;
@@ -1938,7 +2016,7 @@ async function boot() {
           hud.showTiming(e.kind, e.smash ? 'SMASH' : e.volley ? 'VOLLEY' : '', FOOTWORK_NOTES[e.footwork] || '');
           break;
         case 'split':
-          views[e.side].splitStep();
+          if (views[e.idx ?? e.side]) views[e.idx ?? e.side].splitStep();
           break;
         case 'plant':
           audio.play('plant', { speed: e.speed, x: e.x, z: e.z });
@@ -2015,10 +2093,10 @@ async function boot() {
           break;
         case 'serveReady':
           clearTimeout(reactTimer);
-          for (const v of views) v.endEmote(); // racket back in hand for the next point
+          for (const v of views) if (v) v.endEmote(); // racket back in hand for the next point
           showScore();
           // a ball kid feeds the server a ball for each new point
-          if (e.serveNumber === 1) { const sv = game.players[e.server]; world.feedServer(sv.x, sv.z); }
+          if (e.serveNumber === 1) { const sv = game.server; world.feedServer(sv.x, sv.z); }
           if (e.serveNumber === 1) previewPoint();
           break;
         case 'fault':
@@ -2073,7 +2151,7 @@ async function boot() {
           audio.converse('matchWon', { delay: 0.8, force: true }) || audio.commentate('matchWon', { delay: 0.8, force: true });
           const won = e.winner === 0;
           hud.hideMessage();
-          const score = `${me.name} ${e.score} ${cpu.name}`;
+          const score = `${nameOf(0)} ${e.score} ${nameOf(1)}`;
           if (matchMode === 'career') {
             const r = career.recordResult(won, e.games, false, e.winnerScore);
             hud.showMenu({
@@ -2130,7 +2208,7 @@ async function boot() {
   let shownStamina = [-1, -1];
   let shownPower = null;
   // render interpolation: positions one physics step back, blended toward the latest
-  const prevP = [{ x: 0, z: 0 }, { x: 0, z: 0 }], drawP = [{}, {}];
+  const prevP = [0, 1, 2, 3].map(() => ({ x: 0, z: 0 })), drawP = [{}, {}, {}, {}];
   const prevBall = { x: 0, y: 0, z: 0 }, drawBall = {};
   const handPos = new Vector3();
   function snapshot() {
@@ -2216,11 +2294,10 @@ async function boot() {
     // draw between the last two physics steps, so motion is smooth at any frame rate
     const alpha = acc / BALL.fixedDt;
     const replaying = cut.replaying;
-    between(game.players[0], prevP[0], alpha, drawP[0]);
-    between(game.players[1], prevP[1], alpha, drawP[1]);
+    game.players.forEach((p, i) => between(p, prevP[i], alpha, drawP[i]));
     // while a cutscene holds play the players stand still (their reactions need that)
     if (cut.holding) for (const d of drawP) { d.vx = 0; d.vz = 0; d.slide = null; }
-    if (!replaying) { views[0].update(dt, drawP[0]); views[1].update(dt, drawP[1]); }
+    if (!replaying) game.players.forEach((p, i) => { if (views[i]) views[i].update(dt, drawP[i]); });
     // when a point (or a fault) ends, that ball becomes a dead ball for the ball kids
     // to fetch; the next serve uses a fresh one
     const live = game.state === 'serveReady' || game.state === 'toss' || game.state === 'rally';
@@ -2230,13 +2307,14 @@ async function boot() {
     if (!live) drawBall.visible = false;
     // the server bounces the ball before serving (drawn only; the game's ball stays in hand),
     // and the drawn ball eases back if the toss comes mid-bounce
-    serveBallY = game.state === 'serveReady' ? views[game.match.server].serveBallY : serveBallY * Math.max(0, 1 - dt * 30);
+    const serverView = views[game.server.idx] || views[0];
+    serveBallY = game.state === 'serveReady' ? serverView.serveBallY : serveBallY * Math.max(0, 1 - dt * 30);
     drawBall.y += serveBallY;
     // walking to a new spot before serving, the ball goes along in the left hand
     if (game.state === 'serveReady') {
-      const carry = views[game.match.server].serveCarry;
+      const carry = serverView.serveCarry;
       if (carry > 0.01) {
-        views[game.match.server].getLeftHand(handPos);
+        serverView.getLeftHand(handPos);
         drawBall.x += (handPos.x - drawBall.x) * carry;
         drawBall.y += (handPos.y - 0.03 - drawBall.y) * carry;
         drawBall.z += (handPos.z - drawBall.z) * carry;

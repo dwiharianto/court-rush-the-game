@@ -615,3 +615,22 @@ export const NEW_BALLS = { first: 7, every: 9 };
 
 // Towelling off: after a long rally the CPU walks to the back corner for its towel.
 export const TOWEL = { rally: 9, sweat: 0.55, chance: 0.7, x: 7.4, z: 17.0, wait: 1.1, wipe: 1.6, extra: 4.4 };
+
+// Doubles (doubles.js): positions and how partners share the court.
+export const DOUBLES = {
+  netZ: 4.4, // the net player's distance from the net
+  backZ: 11.9, // the back player's
+  deepFrom: 7.5, // a partner further back than this is "back"
+  laneX: 2.5, // each covers a half: lane centre from the middle
+  lean: 0.3, // and shifts this much of the ball's x toward it
+  maxX: 4.9,
+  moveSpeed: 0.8, // of top speed, moving into position
+  serveX: 2.4, // the server stands wider than in singles
+  receiveX: 3.4,
+  reach: 0.9, // taking a ball: within this of it, in time
+  reachLow: 0.15, reachHigh: 2.6,
+  react: 0.2, // seconds before a player can start for it
+  partnerSeat: 0.8, // the second player on a bench sits this much further along it
+  yieldTime: 0.25, // your partner takes a ball only when it gets there this much sooner than you
+  apart: 0.85, // partners never come closer than this (m)
+};

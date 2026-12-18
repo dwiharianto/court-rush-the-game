@@ -1250,3 +1250,76 @@ test('the CPU jogs to near balls and sprints to far ones', () => {
   assert.ok(sprintSteps > 100, 'it sprints');
   assert.ok(sprintMax > jogMax + 0.3, `sprinting is quicker: ${sprintMax} vs ${jogMax}`);
 });
+
+test('doubles: four players, partners serve in turn, the right player receives', () => {
+  const rng = seededRng(4);
+  const g = createGame({ difficulty: 'normal', rng, doubles: true, gamesToWin: 6 });
+  const bot = createBot('solid', rng);
+  g.start();
+  assert.equal(g.players.length, 4);
+  assert.deepEqual(g.players.map((p) => p.side), [0, 1, 0, 1]);
+  const servers = [], hitters = new Set();
+  let volleys = 0, games = 0;
+  for (let i = 0; i < 120 * 60 * 30 && g.state !== 'matchOver'; i++) {
+    if (g.state === 'serveReady' && g.timer === 0) {
+      // the receiver is on the receiving side, diagonal from the server; partners at the net and service line
+      const s = g.server, r = g.receiver;
+      assert.notEqual(s.side, r.side);
+      assert.ok(Math.sign(s.x) === -Math.sign(r.x), 'diagonal');
+      const sm = g.players.find((p) => p.side === s.side && p !== s);
+      assert.ok(Math.abs(sm.z) < 6, 'the server\'s partner is up at the net');
+    }
+    g.step(BALL.fixedDt, bot.think(g));
+    for (const e of g.events) {
+      if (e.type === 'hit') { hitters.add(e.idx); if (e.volley) volleys++; if (e.kind === 'serve' && servers.at(-1) !== e.idx) servers.push(e.idx); }
+      if (e.type === 'point' && e.game) games++;
+    }
+    g.events.length = 0;
+  }
+  assert.ok(games >= 6, 'a set was played');
+  assert.deepEqual(servers.slice(0, 8), [0, 1, 2, 3, 0, 1, 2, 3], 'serve order: you, them, your partner, their partner');
+  assert.equal(hitters.size, 4, 'everyone plays');
+  assert.ok(volleys > 10, 'net play');
+});
+
+test('doubles: partners keep apart and share the court', () => {
+  const rng = seededRng(5);
+  const g = createGame({ difficulty: 'normal', rng, doubles: true });
+  const bot = createBot('solid', rng);
+  g.start();
+  let steps = 0, apart = Infinity, split = 0;
+  for (let i = 0; i < 120 * 60 * 6 && g.state !== 'matchOver'; i++) {
+    g.step(BALL.fixedDt, bot.think(g));
+    g.events.length = 0;
+    if (g.state !== 'rally') continue;
+    steps++;
+    for (const [a, b] of [[0, 2], [1, 3]]) {
+      const p = g.players[a], q = g.players[b];
+      apart = Math.min(apart, Math.hypot(p.x - q.x, p.z - q.z));
+    }
+    const [p, q] = [g.players[1], g.players[3]];
+    if (Math.abs(Math.abs(p.z) - Math.abs(q.z)) > 3 || Math.abs(p.x - q.x) > 2.5) split++;
+  }
+  assert.ok(steps > 1000);
+  assert.ok(apart >= 0.8, `closest partners: ${apart}`);
+  assert.ok(split / steps > 0.8, 'the opponents cover different parts of the court');
+});
+
+test('doubles: the line is the doubles sideline after the serve', () => {
+  const rng = seededRng(1);
+  const g = createGame({ rng, doubles: true });
+  g.start();
+  // a rally ball from the far side landing in the near alley is good
+  Object.assign(g.ball, { x: 4.8, y: 0.4, z: 8, vx: 0, vy: -3, vz: 2, inPlay: true, isServe: false, bounces: 0, lastHitter: 1, visible: true });
+  g.state = 'rally';
+  let out = false;
+  for (let i = 0; i < 30; i++) { g.step(BALL.fixedDt, null); for (const e of g.events) if (e.type === 'point' && e.reason === 'out') out = true; g.events.length = 0; }
+  assert.equal(out, false, 'in the alley is in');
+  const s = createGame({ rng: seededRng(1) });
+  s.start();
+  Object.assign(s.ball, { x: 4.8, y: 0.4, z: 8, vx: 0, vy: -3, vz: 2, inPlay: true, isServe: false, bounces: 0, lastHitter: 1, visible: true });
+  s.state = 'rally';
+  let sOut = false;
+  for (let i = 0; i < 30; i++) { s.step(BALL.fixedDt, null); for (const e of s.events) if (e.type === 'point' && e.reason === 'out') sOut = true; s.events.length = 0; }
+  assert.equal(sOut, true, 'but out in singles');
+});

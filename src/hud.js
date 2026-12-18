@@ -74,12 +74,22 @@ export function createHud(doc = document) {
   const eventsEl = doc.getElementById('menu-events'), surfacesEl = doc.getElementById('menu-surfaces');
   const bracketEl = doc.getElementById('bracket'), abandonButton = doc.getElementById('abandon');
   let mode = 'exhibition', eventId = 'porto', length = 6, sets = 1, modeHandler = null, abandonHandler = null;
+  // singles or doubles (exhibition only for now)
+  const formatButtons = [...doc.querySelectorAll('#menu-format button')];
+  let format = 'singles';
+  const pickFormat = (f) => {
+    format = f;
+    for (const o of formatButtons) o.classList.toggle('on', o.dataset.format === f);
+    if (modeHandler) modeHandler({ mode, eventId, length, sets });
+  };
+  for (const b of formatButtons) b.addEventListener('click', () => pickFormat(b.dataset.format));
   const lengthText = (n, s) => (s > 1 ? `Best of ${2 * s - 1} sets, tiebreak at ${n}-${n}` : n <= 4 ? `Short set: first to ${n} games, tiebreak at ${n}-${n}` : `One set: first to ${n} games, tiebreak at ${n}-${n}`);
   const pickMode = (m) => {
     mode = m;
     for (const o of modeButtons) o.classList.toggle('on', o.dataset.mode === m);
     // only the settings that apply to this mode are shown
     doc.getElementById('row-surfaces').classList.toggle('hidden', m !== 'exhibition');
+    doc.getElementById('row-format').classList.toggle('hidden', m !== 'exhibition');
     doc.getElementById('row-events').classList.toggle('hidden', m !== 'tournament');
     eventsEl.classList.remove('hidden');
     surfacesEl.classList.remove('hidden');
@@ -105,7 +115,7 @@ export function createHud(doc = document) {
   for (const b of eventButtons) b.addEventListener('click', () => pickEvent(b.dataset.event));
   for (const b of lengthButtons) b.addEventListener('click', () => pickLength(+b.dataset.len, +(b.dataset.sets || 1)));
   abandonButton.addEventListener('click', () => { if (abandonHandler) abandonHandler(); });
-  playButton.addEventListener('click', () => { if (playHandler) playHandler({ level, surface, venue, mode, eventId, length, sets }); });
+  playButton.addEventListener('click', () => { if (playHandler) playHandler({ level, surface, venue, mode, eventId, length, sets, format }); });
   // How to play: the controls, in a panel of their own
   const howtoEl = doc.getElementById('howto');
   const howtoOpen = doc.getElementById('howto-open');
@@ -258,12 +268,13 @@ export function createHud(doc = document) {
     onMode(handler) { modeHandler = handler; },
     onAbandon(handler) { abandonHandler = handler; },
     // restore remembered choices
-    setChoices({ mode: m, eventId: e, length: n, sets: st } = {}) {
+    setChoices({ mode: m, eventId: e, length: n, sets: st, format: f } = {}) {
       if (n === 3 || n === 6) pickLength(n, st === 2 ? 2 : 1);
+      if (f === 'singles' || f === 'doubles') pickFormat(f);
       if (e && eventButtons.some((b) => b.dataset.event === e)) pickEvent(e);
       if (m === 'exhibition' || m === 'tournament' || m === 'career') pickMode(m);
     },
-    choices() { return { mode, eventId, length, sets, level, surface, venue }; },
+    choices() { return { mode, eventId, length, sets, level, surface, venue, format }; },
     // a running tournament locks the event and length; the play button names the next match
     setTournamentState({ active, label }) {
       for (const b of [...eventButtons, ...lengthButtons, ...levelButtons]) b.disabled = !!active && mode === 'tournament';

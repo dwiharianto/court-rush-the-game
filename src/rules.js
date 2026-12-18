@@ -11,10 +11,11 @@ export function tiredness(p) {
 const sideSign = (side) => (side === 0 ? 1 : -1);
 
 // Is a bounce at (x, z) inside the singles court of `side`? Lines count as in.
-export function inSingles(x, z, side) {
+// half: the court's half-width (the doubles alleys count after the serve in doubles)
+export function inSingles(x, z, side, half = COURT.singlesHalf) {
   const m = BALL.radius;
   const d = z * sideSign(side);
-  return Math.abs(x) <= COURT.singlesHalf + m && d >= 0 && d <= COURT.halfLength + m;
+  return Math.abs(x) <= half + m && d >= 0 && d <= COURT.halfLength + m;
 }
 
 // Is a serve bounce inside the correct service box? The server stands on the
@@ -32,10 +33,10 @@ export function inServiceBox(x, z, server, fromRight) {
 
 // How far a bounce is inside (positive) or outside (negative) the nearest line that
 // decides it, in metres, and which line. Touching the line is in, as above.
-export function lineMargin(x, z, side) {
+export function lineMargin(x, z, side, half = COURT.singlesHalf) {
   const m = BALL.radius;
   const d = z * sideSign(side);
-  const sideM = COURT.singlesHalf + m - Math.abs(x), baseM = COURT.halfLength + m - d;
+  const sideM = half + m - Math.abs(x), baseM = COURT.halfLength + m - d;
   return sideM < baseM ? { margin: sideM, line: 'side' } : { margin: baseM, line: 'base' };
 }
 export function serviceMargin(x, z, server, fromRight) {

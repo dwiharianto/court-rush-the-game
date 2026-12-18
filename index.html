@@ -117,6 +117,7 @@
         <p class="howto-tip">Footwork counts too: stand an arm's length beside the ball and get there early. A ball into your body (jammed), at full stretch, very low or very high, or hit at a sprint comes off slower and wilder. Being set as your opponent hits gives you a quicker first step.</p>
         <p class="howto-tip">Mix your serves: J hits a big flat serve with little margin, K a slice that curves away toward the sideline and stays low, L a kick that clears the net high and bounces up out of the strike zone. A kick is the safest second serve.</p>
         <p class="howto-tip">At the country club, watch the wind on the scoreboard: into it the ball lands shorter, with it longer, and a crosswind pushes it sideways.</p>
+        <p class="howto-tip">Doubles (exhibition): you and a CPU partner. The alleys are in after the serve, partners serve in turn, and you return from the deuce court. Your partner covers the other half and leaves you any ball you can reach.</p>
         <p class="howto-tip">Sets go to 6 games, won by 2. At 6-6 there is a tiebreak: first to 7 points, won by 2, with the serve changing after the first point and then every two. A full match is the best of 3 sets. Players change ends after every odd game and every 6 points of a tiebreak, so at the club the wind turns round with you. After the third game, every other game and between sets, the players sit down at their benches: press Space (or HIT) to skip back to play.</p>
         <button id="howto-close" type="button">Got it</button>
       </div>
@@ -146,7 +147,7 @@
                 <b>Career</b><small>From junior to pro</small>
               </button>
             </div>
-            <div class="mn-row" id="row-events"><span class="mn-label">Event</span>
+            <div class="mn-row hidden" id="row-events"><span class="mn-label">Event</span>
               <div class="menu-levels menu-events hidden" id="menu-events" aria-label="Tournament">
                 <button data-event="porto" class="on">Porto Velano<small>Clay</small></button>
                 <button data-event="ashbridge">Ashbridge<small>Grass</small></button>
@@ -166,6 +167,12 @@
               <div class="menu-levels menu-venues" id="menu-venues" aria-label="Venue">
                 <button data-venue="stadium" class="on">Stadium</button>
                 <button data-venue="club">Country club</button>
+              </div>
+            </div>
+            <div class="mn-row" id="row-format"><span class="mn-label">Format</span>
+              <div class="menu-levels" id="menu-format" aria-label="Singles or doubles">
+                <button data-format="singles" class="on">Singles<small>One on one</small></button>
+                <button data-format="doubles">Doubles<small>You and a CPU partner</small></button>
               </div>
             </div>
             <div class="mn-row" id="row-levels"><span class="mn-label">Opponent</span>

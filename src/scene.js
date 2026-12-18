@@ -584,9 +584,9 @@ function buildDressing(scene) {
     bench.add(box(0.5, 0.06, 2.2, wood, 0, 0.46, 0));
     bench.add(box(0.06, 0.5, 2.2, wood, -0.26, 0.78, 0));
     for (const dz of [-0.95, 0.95]) bench.add(box(0.45, 0.46, 0.06, dark, 0, 0.23, dz));
-    bench.add(box(0.36, 0.3, 0.75, new THREE.MeshStandardMaterial({ color: s > 0 ? 0x2f9e58 : 0xe9e9e4, roughness: 0.8 }), 0.55, 0.15, 0.55 * s)); // racket bag (each player sits between their bag and cooler)
+    bench.add(box(0.36, 0.3, 0.75, new THREE.MeshStandardMaterial({ color: s > 0 ? 0x2f9e58 : 0xe9e9e4, roughness: 0.8 }), 0.55, 0.15, 1.45 * s)); // racket bag, past the end of the bench (in doubles both partners sit)
     bench.add(box(0.34, 0.4, 0.34, new THREE.MeshStandardMaterial({ color: 0x2b6cb0, roughness: 0.6 }), 0.5, 0.2, -0.75 * s)); // cooler
-    bench.add(box(0.3, 0.04, 0.42, white, 0.02, 0.51, 0.62 * s, { cast: false })); // towel
+    bench.add(box(0.3, 0.04, 0.42, white, 0.02, 0.51, -0.62 * s, { cast: false })); // towel
     bench.position.set(-8.75, 0, bz);
     scene.add(bench);
   }
