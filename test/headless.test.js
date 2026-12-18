@@ -276,8 +276,8 @@ test('a serve hit far too late drops into the net', () => {
 
 // The human's serves with one serve key: speed, whether it was a fault, how high it
 // bounced, and how far it bent off the straight line toward the box's sideline.
-function serveSample(key, n, serveError = null, profile = 'solid') {
-  const rng = seededRng(21);
+function serveSample(key, n, serveError = null, profile = 'solid', seed = 21) {
+  const rng = seededRng(seed);
   const g = createGame({ difficulty: 'normal', rng, firstServer: 0 });
   const bot = createBot(profile, rng);
   bot.serveKey = key;
@@ -285,7 +285,7 @@ function serveSample(key, n, serveError = null, profile = 'solid') {
   g.start();
   const out = [];
   let cur = null;
-  for (let i = 0; i < 120 * 3000 && out.length < n; i++) {
+  for (let i = 0; i < 120 * 12000 && out.length < n; i++) {
     if (g.state === 'matchOver') g.start(); // keep serving: one match may be too short
     g.step(BALL.fixedDt, bot.think(g));
     const b = g.ball;
@@ -334,9 +334,10 @@ test('serve types: flat is fastest and riskiest, slice curves wide and stays low
   assert.ok(bend('slice') > 0.25, `slice bends toward the sideline: ${bend('slice')}`);
   assert.ok(Math.abs(bend('drive')) < 0.1, 'the all-round serve flies straight');
   // with ordinary timing errors, the flat serve misses most and the kick least
-  const faults = (k) => { const s = serveSample(k, 120, null, 'casual'); return s.filter((x) => x.fault).length / s.length; };
+  // pooled over a few seeds: one run of serves is noisy
+  const faults = (k) => { const s = [31, 32, 33].flatMap((seed) => serveSample(k, 120, null, 'casual', seed)); return s.filter((x) => x.fault).length / s.length; };
   const f = faults('flat'), d = faults('drive'), kk = faults('lob');
-  assert.ok(f > d && d >= kk, `fault rates flat ${f}, all-round ${d}, kick ${kk}`);
+  assert.ok(f > d && d >= kk, `fault rates (360 serves each) flat ${f}, all-round ${d}, kick ${kk}`);
 });
 
 test('a flat drive is faster and lower over the net than a topspin drive', () => {
@@ -1231,4 +1232,21 @@ test('running: an ordinary jog, a sprint with Shift that is quicker and tires mo
   assert.ok(Math.abs(sprint.top - PLAYER.speed) < 0.15, `sprint top ${sprint.top}`);
   assert.ok(Math.abs(jog.top - PLAYER.speed * PLAYER.jog) < 0.15, `jog top ${jog.top}`);
   assert.ok(sprint.used > jog.used * 1.8, `sprinting tires more: ${sprint.used} vs ${jog.used}`);
+});
+
+test('the CPU jogs to near balls and sprints to far ones', () => {
+  const rng = seededRng(12);
+  const g = createGame({ difficulty: 'normal', rng });
+  const bot = createBot('solid', rng);
+  g.start();
+  let sprintSteps = 0, jogMax = 0, sprintMax = 0;
+  for (let i = 0; i < 120 * 120; i++) {
+    g.step(BALL.fixedDt, bot.think(g));
+    g.events.length = 0;
+    const c = g.players[1], v = Math.hypot(c.vx, c.vz);
+    if (g.state !== 'rally' || c.action !== 'ready' || c.slide) continue;
+    if (c.sprinting) { sprintSteps++; sprintMax = Math.max(sprintMax, v); } else jogMax = Math.max(jogMax, v);
+  }
+  assert.ok(sprintSteps > 100, 'it sprints');
+  assert.ok(sprintMax > jogMax + 0.3, `sprinting is quicker: ${sprintMax} vs ${jogMax}`);
 });

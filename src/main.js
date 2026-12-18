@@ -1003,7 +1003,9 @@ export function createGame(options = {}) {
     if (d.swing && cpu.action === 'ready') startSwing(cpu, d.swing.kind, d.swing);
     const dx = d.x - cpu.x, dz = d.z - cpu.z;
     const dist = Math.hypot(dx, dz);
-    const top = topSpeed(cpu) * d.speed;
+    // like you: a jog to near balls and back into position, a sprint (costing more stamina) to far ones
+    cpu.sprinting = g.state === 'rally' && d.speed >= 1 && dist > AI.sprintFrom;
+    const top = topSpeed(cpu) * (cpu.sprinting ? d.speed : Math.min(d.speed, PLAYER.jog));
     // brake on a curve that stops on the spot, so it only slides when it has to
     const want = Math.min(top, dist * AI.arrive, Math.sqrt(2 * AI.brake * dist));
     const f = dist > 0.02 ? want / (dist * top || 1) : 0;

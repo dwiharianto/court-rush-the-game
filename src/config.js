@@ -474,6 +474,7 @@ export const AI = {
   stretchPaceMax: 31,
   wideMiss: 0.9, // metres outside the sideline on a forced wide miss
   netRisk: 0.012, // chance a CPU shot flies low enough to clip the tape
+  sprintFrom: 1.0, // chasing a ball more than this far away (m) it sprints; nearer, or recovering, it jogs
   netRiskStretch: 0.03, // extra chance when it is stretched
   hitHeight: 1.05, // preferred contact height after the bounce
   sideOffset: 0.75, // how far beside the ball the CPU sets up
